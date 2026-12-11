@@ -17,6 +17,13 @@ import {
   updateCreatureMotionAndAI,
   updateNaturalBreeding,
 } from './creature.js';
+import {
+  buildScenery,
+  getEffectiveHourFromSec,
+  getNextCycleTargetFromSec,
+  getResolvedThemeFromSec,
+  hitTestCreatures,
+} from './tank-utils.js';
 
 function getLocalTimeOfDaySec(date = new Date()) {
   return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
@@ -104,24 +111,9 @@ export class Tank {
   }
 
   rebuildScenery() {
-    const weedCount = Math.max(6, Math.min(18, Math.floor(this.cols / 11)));
-    this.seaweeds = [];
-    for (let i = 0; i < weedCount; i++) {
-      const frac = (i + 0.5) / weedCount;
-      const jitter = ((i * 37) % 5) - 2;
-      const x = Math.max(3, Math.min(this.cols - 4, Math.round(frac * this.cols + jitter)));
-      const height = 3 + (i % 4);
-      this.seaweeds.push({ x, height, seed: i });
-    }
-
-    const decorCount = Math.max(3, Math.min(9, Math.floor(this.cols / 22)));
-    this.decor = [];
-    for (let i = 0; i < decorCount; i++) {
-      const frac = (i + 0.35) / decorCount;
-      const x = Math.max(5, Math.min(this.cols - 8, Math.round(frac * this.cols)));
-      const kind = i % 2 === 0 ? 'rock' : 'coral';
-      this.decor.push({ x, kind });
-    }
+    const { seaweeds, decor } = buildScenery(this.cols);
+    this.seaweeds = seaweeds;
+    this.decor = decor;
   }
 
   resize(cols, rows) {
@@ -350,23 +342,15 @@ export class Tank {
   }
 
   getEffectiveHour() {
-    return (((this.timeOfDaySec / 3600) % 24) + 24) % 24;
+    return getEffectiveHourFromSec(this.timeOfDaySec);
   }
 
   getResolvedTheme() {
-    const hour = this.getEffectiveHour();
-    if (hour >= 7.5 && hour < 17.5) return 'day';
-    if ((hour >= 6 && hour < 7.5) || (hour >= 17.5 && hour < 19.5)) return 'twilight';
-    return 'night';
+    return getResolvedThemeFromSec(this.timeOfDaySec);
   }
 
   getNextCycleTarget() {
-    const theme = this.getResolvedTheme();
-    const hour = this.getEffectiveHour();
-    if (theme === 'day') return { theme: 'night', label: 'Night', targetHour: 22 };
-    if (theme === 'night') return { theme: 'day', label: 'Day', targetHour: 11 };
-    if (hour < 12) return { theme: 'day', label: 'Day', targetHour: 11 };
-    return { theme: 'night', label: 'Night', targetHour: 22 };
+    return getNextCycleTargetFromSec(this.timeOfDaySec);
   }
 
   advanceToNextCycle() {
@@ -560,7 +544,7 @@ export class Tank {
     }
   }
 
-  step(realDtSec, tickCount) {
+  step(realDtSec) {
     if (this.speed === 0) return;
 
     const simDt = Math.max(0, Math.min(realDtSec, 2)) * this.speed;
@@ -686,16 +670,7 @@ export class Tank {
   }
 
   hitTestCreature(gx, gy) {
-    const sorted = [...this.creatures].sort((a, b) => getSizeTier(a) - getSizeTier(b));
-    for (const c of sorted) {
-      const st = getStageDef(c);
-      const rx = Math.max(3, st.halfW + 1);
-      const ry = Math.max(2, st.halfH + 1);
-      if (Math.abs(gx - c.x) <= rx && Math.abs(gy - c.y) <= ry) {
-        return c;
-      }
-    }
-    return null;
+    return hitTestCreatures(this.creatures, gx, gy);
   }
 
   toJSON() {

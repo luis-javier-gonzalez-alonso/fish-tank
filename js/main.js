@@ -191,7 +191,7 @@ function frame() {
       while (accumulatorMs >= CONFIG.TICK_MS) {
         accumulatorMs -= CONFIG.TICK_MS;
         tickCount += 1;
-        localTank.step(CONFIG.TICK_MS / 1000, tickCount);
+        localTank.step(CONFIG.TICK_MS / 1000);
         stepped = true;
       }
       if (stepped || dirty) {

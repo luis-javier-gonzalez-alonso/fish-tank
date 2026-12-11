@@ -1,5 +1,11 @@
 import { CONFIG, DEFAULT_FEATURES, PERSONAL_FEATURE_KEYS, WORLD_DEFAULT_FEATURES } from './config.js';
-import { getSizeTier, getStageDef } from './creature.js';
+import {
+  buildScenery,
+  getEffectiveHourFromSec,
+  getNextCycleTargetFromSec,
+  getResolvedThemeFromSec,
+  hitTestCreatures,
+} from './tank-utils.js';
 import { loadPersonalFeatures, savePersonalFeatures } from './storage.js';
 
 export class WorldTankClient {
@@ -76,24 +82,9 @@ export class WorldTankClient {
   }
 
   rebuildScenery() {
-    const weedCount = Math.max(6, Math.min(18, Math.floor(this.cols / 11)));
-    this.seaweeds = [];
-    for (let i = 0; i < weedCount; i++) {
-      const frac = (i + 0.5) / weedCount;
-      const jitter = ((i * 37) % 5) - 2;
-      const x = Math.max(3, Math.min(this.cols - 4, Math.round(frac * this.cols + jitter)));
-      const height = 3 + (i % 4);
-      this.seaweeds.push({ x, height, seed: i });
-    }
-
-    const decorCount = Math.max(3, Math.min(9, Math.floor(this.cols / 22)));
-    this.decor = [];
-    for (let i = 0; i < decorCount; i++) {
-      const frac = (i + 0.35) / decorCount;
-      const x = Math.max(5, Math.min(this.cols - 8, Math.round(frac * this.cols)));
-      const kind = i % 2 === 0 ? 'rock' : 'coral';
-      this.decor.push({ x, kind });
-    }
+    const { seaweeds, decor } = buildScenery(this.cols);
+    this.seaweeds = seaweeds;
+    this.decor = decor;
   }
 
   resize(cols, rows) {
@@ -389,17 +380,32 @@ export class WorldTankClient {
     this.timeOfDaySec = (this.timeOfDaySec + dt) % 86400;
 
     // Smoothly interpolate mirrored creatures & foods between 4 Hz server snapshots
+    // (snap directly if jumped > 25 cells, e.g., after waking a sleeping laptop)
     for (let i = 0; i < this.creatures.length; i++) {
       const c = this.creatures[i];
-      c.x += (c.targetX - c.x) * 0.30 + c.vx * 0.12;
-      c.y += (c.targetY - c.y) * 0.30 + c.vy * 0.12;
+      const dx = c.targetX - c.x;
+      const dy = c.targetY - c.y;
+      if (Math.hypot(dx, dy) > 25) {
+        c.x = c.targetX;
+        c.y = c.targetY;
+      } else {
+        c.x += dx * 0.30 + c.vx * 0.12;
+        c.y += dy * 0.30 + c.vy * 0.12;
+      }
       if (c.pulseTimer > 0) c.pulseTimer = Math.max(0, c.pulseTimer - 1);
     }
 
     for (let i = 0; i < this.foods.length; i++) {
       const f = this.foods[i];
-      f.x += (f.targetX - f.x) * 0.32;
-      f.y += (f.targetY - f.y) * 0.32;
+      const dx = f.targetX - f.x;
+      const dy = f.targetY - f.y;
+      if (Math.hypot(dx, dy) > 25) {
+        f.x = f.targetX;
+        f.y = f.targetY;
+      } else {
+        f.x += dx * 0.32;
+        f.y += dy * 0.32;
+      }
     }
 
     // Local ambient bubbles & rock air-stone bubbler
@@ -460,35 +466,18 @@ export class WorldTankClient {
   }
 
   getEffectiveHour() {
-    return (((this.timeOfDaySec / 3600) % 24) + 24) % 24;
+    return getEffectiveHourFromSec(this.timeOfDaySec);
   }
 
   getResolvedTheme() {
-    const hour = this.getEffectiveHour();
-    if (hour >= 7.5 && hour < 17.5) return 'day';
-    if ((hour >= 6 && hour < 7.5) || (hour >= 17.5 && hour < 19.5)) return 'twilight';
-    return 'night';
+    return getResolvedThemeFromSec(this.timeOfDaySec);
   }
 
   getNextCycleTarget() {
-    const theme = this.getResolvedTheme();
-    const hour = this.getEffectiveHour();
-    if (theme === 'day') return { theme: 'night', label: 'Night', targetHour: 22 };
-    if (theme === 'night') return { theme: 'day', label: 'Day', targetHour: 11 };
-    if (hour < 12) return { theme: 'day', label: 'Day', targetHour: 11 };
-    return { theme: 'night', label: 'Night', targetHour: 22 };
+    return getNextCycleTargetFromSec(this.timeOfDaySec);
   }
 
   hitTestCreature(gx, gy) {
-    const sorted = [...this.creatures].sort((a, b) => getSizeTier(a) - getSizeTier(b));
-    for (const c of sorted) {
-      const st = getStageDef(c);
-      const rx = Math.max(3, st.halfW + 1);
-      const ry = Math.max(2, st.halfH + 1);
-      if (Math.abs(gx - c.x) <= rx && Math.abs(gy - c.y) <= ry) {
-        return c;
-      }
-    }
-    return null;
+    return hitTestCreatures(this.creatures, gx, gy);
   }
 }

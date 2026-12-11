@@ -19,21 +19,47 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'no-referrer',
+};
+
 const SPA_ROUTES = new Set(['/', '/local', '/world']);
+const PUBLIC_PREFIXES = ['/css/', '/js/'];
 
 function safeStaticPath(urlPath) {
-  const clean = decodeURIComponent(urlPath.split('?')[0]);
-  if (clean.includes('..') || clean.startsWith('/server') || clean.startsWith('/data') || clean.startsWith('/tests')) {
-    return null;
+  let clean;
+  try {
+    clean = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return { badRequest: true, path: null };
   }
+
+  if (clean.includes('\0') || clean.includes('..') || clean.includes('\\')) {
+    return { badRequest: false, path: null };
+  }
+
+  // Strict allowlist: only index.html, /css/*, and /js/* may be served statically
+  const allowed =
+    clean === '/index.html' ||
+    PUBLIC_PREFIXES.some((prefix) => clean.startsWith(prefix));
+  if (!allowed) {
+    return { badRequest: false, path: null };
+  }
+
   const rel = clean.replace(/^\/+/, '');
-  if (!rel) return path.join(ROOT_DIR, 'index.html');
   const full = path.resolve(ROOT_DIR, rel);
-  if (!full.startsWith(ROOT_DIR + path.sep)) return null;
-  return full;
+  if (!full.startsWith(ROOT_DIR + path.sep)) {
+    return { badRequest: false, path: null };
+  }
+  return { badRequest: false, path: full };
 }
 
 export function createWorldServer(opts = {}) {
+  const trustProxy = opts.trustProxy ?? (process.env.TRUST_PROXY === 'true');
+  const maxClients = opts.maxClients ?? (process.env.WORLD_MAX_CLIENTS ? Number(process.env.WORLD_MAX_CLIENTS) : 200);
+
   const engine = new WorldEngine({
     dataFile: opts.dataFile || process.env.WORLD_DATA_FILE || path.join(ROOT_DIR, 'data/world-tank.json'),
     feedCooldownMs: opts.feedCooldownMs ?? (process.env.WORLD_FEED_COOLDOWN_MS ? Number(process.env.WORLD_FEED_COOLDOWN_MS) : undefined),
@@ -45,31 +71,43 @@ export function createWorldServer(opts = {}) {
     const rawUrl = req.url || '/';
     const urlPath = rawUrl.split('?')[0].replace(/\/+$/, '') || '/';
 
-    // World status endpoint for the Tank Selector landing screen
     if (req.method === 'GET' && urlPath === '/api/world/status') {
       const status = engine.getStatusSummary();
-      const body = JSON.stringify(status);
       res.writeHead(200, {
+        ...SECURITY_HEADERS,
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       });
-      res.end(body);
+      res.end(JSON.stringify(status));
       return;
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(405, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Method Not Allowed');
       return;
     }
 
-    // SPA routes (/, /local, /world) all serve index.html
-    const filePath = SPA_ROUTES.has(urlPath)
-      ? path.join(ROOT_DIR, 'index.html')
-      : safeStaticPath(urlPath);
+    let filePath;
+    if (SPA_ROUTES.has(urlPath)) {
+      filePath = path.join(ROOT_DIR, 'index.html');
+    } else {
+      const resolved = safeStaticPath(urlPath);
+      if (resolved.badRequest) {
+        res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
+        return;
+      }
+      filePath = resolved.path;
+    }
 
-    if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    let stat;
+    try {
+      if (!filePath) throw new Error('forbidden');
+      stat = fs.statSync(filePath);
+      if (!stat.isFile()) throw new Error('not-file');
+    } catch {
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
       return;
     }
@@ -77,6 +115,7 @@ export function createWorldServer(opts = {}) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': contentType,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=60',
     });
@@ -86,12 +125,22 @@ export function createWorldServer(opts = {}) {
       return;
     }
 
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end();
+    });
+    stream.pipe(res);
   });
 
-  const wsServer = attachWebSocketServer(httpServer, '/ws/world', (client) => {
-    engine.addClient(client);
-  });
+  const wsServer = attachWebSocketServer(
+    httpServer,
+    '/ws/world',
+    (client) => engine.addClient(client),
+    { trustProxy, maxClients },
+  );
 
   const closeAll = () =>
     new Promise((resolve) => {
@@ -103,7 +152,6 @@ export function createWorldServer(opts = {}) {
   return { httpServer, wsServer, engine, closeAll };
 }
 
-// Run directly via `node server/index.js` or `npm start`
 const isEntry = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isEntry) {
   const port = Number(process.env.PORT || 8765);

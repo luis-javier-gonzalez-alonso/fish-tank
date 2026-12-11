@@ -4,6 +4,7 @@ import { CONFIG, WORLD_DEFAULT_FEATURES } from '../js/config.js';
 import { SPECIES } from '../js/species.js';
 import { FOOD_TYPES } from '../js/foods.js';
 import { Tank } from '../js/tank.js';
+import { encodeTextFrame } from './ws.js';
 
 export class WorldEngine {
   constructor(opts = {}) {
@@ -23,7 +24,6 @@ export class WorldEngine {
 
     this.clients = new Set();
     this.rateLimits = new Map(); // key (ip/clientId) -> { lastFeedMs, lastAddMs }
-    this.tickCount = 0;
     this.lastActiveMs = Date.now();
     this.simTimer = null;
     this.broadcastTimer = null;
@@ -117,13 +117,13 @@ export class WorldEngine {
       const dt = Math.min((now - prevMs) / 1000, 0.25);
       prevMs = now;
       this.lastActiveMs = now;
-      this.tickCount += 1;
-      this.tank.step(dt, this.tickCount);
+      this.tank.step(dt);
 
       this.saveCounter += 1;
       if (this.saveCounter >= 100) {
-        // Persist every ~5 seconds while active
+        // Persist every ~5 seconds while active and prune stale rate-limit records
         this.saveCounter = 0;
+        this.pruneRateLimits(now);
         this.saveToDisk();
       }
     }, CONFIG.TICK_MS);
@@ -211,11 +211,21 @@ export class WorldEngine {
     };
   }
 
+  pruneRateLimits(now = Date.now()) {
+    const ttl = Math.max(this.feedCooldownMs, this.addCooldownMs);
+    for (const [key, rec] of this.rateLimits) {
+      if (now - rec.lastFeedMs > ttl && now - rec.lastAddMs > ttl) {
+        this.rateLimits.delete(key);
+      }
+    }
+  }
+
   broadcastSnapshot(event = null) {
     if (this.clients.size === 0) return;
-    const snap = this.buildSnapshot(event);
+    // Serialize and frame once for all connected viewers
+    const frame = encodeTextFrame(this.buildSnapshot(event));
     for (const client of this.clients) {
-      client.sendJSON(snap);
+      client.sendRaw(frame);
     }
   }
 

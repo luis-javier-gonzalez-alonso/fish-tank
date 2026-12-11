@@ -151,7 +151,6 @@ export const TRAITS = ['Playful', 'Curious', 'Chill', 'Shy', 'Glutton'];
 export const CONFIG = {
   // Simulation timing
   TICK_MS: 50, // 20 FPS, matching POC smoothness
-  BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours
   MAX_OFFLINE_CATCHUP_SEC: 7 * 86400, // Cap offline catch-up at 7 days
   OFFLINE_STEP_SEC: 60, // Coarse step size for offline catch-up
   HIGH_SPEED_SUBSTEP_SEC: 180, // Max 3 sim min per biological substep at 1h/s & 12h/s

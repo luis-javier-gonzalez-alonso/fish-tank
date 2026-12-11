@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_PAYLOAD_BYTES = 64 * 1024;
+const MAX_BUFFER_BYTES = MAX_PAYLOAD_BYTES * 2;
+const DEFAULT_MAX_CLIENTS = 200;
 
 function encodeFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
@@ -25,14 +27,32 @@ function encodeFrame(opcode, payloadBuf) {
   return Buffer.concat([header, payloadBuf]);
 }
 
+export function encodeTextFrame(obj) {
+  const text = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  return encodeFrame(0x1, Buffer.from(text, 'utf8'));
+}
+
+function isOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // Non-browser clients (CLI, tests) omit Origin
+  const host = req.headers.host;
+  if (!host) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === String(host).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 let nextSocketSeq = 1;
 
-export class WSClient extends EventEmitter {
-  constructor(socket, req) {
+class WSClient extends EventEmitter {
+  constructor(socket, req, trustProxy = false) {
     super();
     this.id = `ws_${nextSocketSeq++}`;
     this.socket = socket;
-    const fwd = req.headers['x-forwarded-for'];
+    const fwd = trustProxy ? req.headers['x-forwarded-for'] : null;
     this.ip = typeof fwd === 'string' && fwd.trim()
       ? fwd.split(',')[0].trim()
       : (req.socket?.remoteAddress || 'unknown');
@@ -46,7 +66,14 @@ export class WSClient extends EventEmitter {
   }
 
   onData(chunk) {
+    if (!chunk || chunk.length === 0) return;
     this.alive = true;
+
+    // Enforce hard receive buffer ceiling before concatenating (prevents slow-loris memory growth)
+    if (this.buffer.length + chunk.length > MAX_BUFFER_BYTES) {
+      this.close(1009, 'Message too large');
+      return;
+    }
     this.buffer = Buffer.concat([this.buffer, chunk]);
 
     while (this.buffer.length >= 2) {
@@ -56,6 +83,12 @@ export class WSClient extends EventEmitter {
       const masked = (b1 & 0x80) !== 0;
       let payloadLen = b1 & 0x7f;
       let offset = 2;
+
+      // RFC 6455 §5.1: All frames sent from client to server MUST be masked
+      if (!masked) {
+        this.close(1002, 'Protocol error');
+        return;
+      }
 
       if (payloadLen === 126) {
         if (this.buffer.length < 4) return;
@@ -77,39 +110,31 @@ export class WSClient extends EventEmitter {
         return;
       }
 
-      const maskBytes = masked ? 4 : 0;
-      const frameLen = offset + maskBytes + payloadLen;
+      const frameLen = offset + 4 + payloadLen;
       if (this.buffer.length < frameLen) return;
 
-      let payload = this.buffer.subarray(offset + maskBytes, frameLen);
-      if (masked) {
-        const mask = this.buffer.subarray(offset, offset + 4);
-        const unmasked = Buffer.allocUnsafe(payloadLen);
-        for (let i = 0; i < payloadLen; i++) {
-          unmasked[i] = payload[i] ^ mask[i & 3];
-        }
-        payload = unmasked;
+      const mask = this.buffer.subarray(offset, offset + 4);
+      const maskedPayload = this.buffer.subarray(offset + 4, frameLen);
+      const payload = Buffer.allocUnsafe(payloadLen);
+      for (let i = 0; i < payloadLen; i++) {
+        payload[i] = maskedPayload[i] ^ mask[i & 3];
       }
 
       this.buffer = this.buffer.subarray(frameLen);
 
       if (opcode === 0x8) {
-        // Close frame
         this.close();
         return;
       }
       if (opcode === 0x9) {
-        // Ping -> reply with Pong
         this.sendRaw(encodeFrame(0xA, payload));
         continue;
       }
       if (opcode === 0xA) {
-        // Pong
         this.alive = true;
         continue;
       }
       if (opcode === 0x1) {
-        // Text message
         this.emit('message', payload.toString('utf8'));
       }
     }
@@ -126,8 +151,7 @@ export class WSClient extends EventEmitter {
 
   sendJSON(obj) {
     if (!this.isOpen) return;
-    const text = JSON.stringify(obj);
-    this.sendRaw(encodeFrame(0x1, Buffer.from(text, 'utf8')));
+    this.sendRaw(encodeTextFrame(obj));
   }
 
   ping() {
@@ -158,13 +182,27 @@ export class WSClient extends EventEmitter {
   }
 }
 
-export function attachWebSocketServer(httpServer, path, onConnection) {
+export function attachWebSocketServer(httpServer, path, onConnection, opts = {}) {
   const clients = new Set();
+  const maxClients = opts.maxClients ?? DEFAULT_MAX_CLIENTS;
+  const trustProxy = Boolean(opts.trustProxy);
 
-  httpServer.on('upgrade', (req, socket) => {
+  httpServer.on('upgrade', (req, socket, head) => {
     const urlPath = (req.url || '/').split('?')[0];
     if (urlPath !== path) {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    if (!isOriginAllowed(req)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    if (clients.size >= maxClients) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
@@ -186,13 +224,17 @@ export function attachWebSocketServer(httpServer, path, onConnection) {
     );
     socket.setNoDelay(true);
 
-    const client = new WSClient(socket, req);
+    const client = new WSClient(socket, req, trustProxy);
     clients.add(client);
     client.on('close', () => clients.delete(client));
     onConnection(client);
+
+    // Handle any pipelined bytes sent immediately after the HTTP upgrade request
+    if (head && head.length > 0) {
+      client.onData(head);
+    }
   });
 
-  // Periodic keepalive ping to reap stale sockets
   const pingInterval = setInterval(() => {
     for (const client of clients) {
       if (!client.alive) {

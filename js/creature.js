@@ -13,7 +13,7 @@ export function getSizeTier(creature) {
   return getStageDef(creature).sizeTier;
 }
 
-export function rollNextStageSec(speciesId, stage) {
+function rollNextStageSec(speciesId, stage) {
   const sp = SPECIES[speciesId];
   const st = sp.stages[stage];
   if (!st || !Number.isFinite(st.growthBaseSec)) return Infinity;
@@ -21,14 +21,14 @@ export function rollNextStageSec(speciesId, stage) {
   return Math.max(60, Math.round(st.growthBaseSec * jitter));
 }
 
-export function rollMaxLifespanSec(speciesId) {
+function rollMaxLifespanSec(speciesId) {
   const sp = SPECIES[speciesId];
   const baseSec = (sp?.lifespanDays ?? 7) * 86400;
   const jitter = 1 + (Math.random() * 2 - 1) * CONFIG.LIFESPAN_JITTER;
   return Math.max(86400, Math.round(baseSec * jitter));
 }
 
-export function rollBreedCooldownSec(speciesId) {
+function rollBreedCooldownSec(speciesId) {
   const sp = SPECIES[speciesId];
   const baseSec = (sp?.breed?.cooldownHours ?? 24) * 3600;
   const jitter = 1 + (Math.random() * 2 - 1) * CONFIG.BREED_COOLDOWN_JITTER;
@@ -147,7 +147,7 @@ function pulseJellyfish(c, gx, gy, power, tank) {
   }
 }
 
-export function setCreatureEmote(c, symbol, ticks = 28) {
+function setCreatureEmote(c, symbol, ticks = 28) {
   c.emote = symbol;
   c.emoteTimer = ticks;
 }

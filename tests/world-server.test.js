@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { CONFIG } from '../js/config.js';
@@ -76,8 +77,47 @@ test('World server serves subpaths, blocks private paths, syncs multi-client act
       assert.ok(html.includes('id="tank-selector"'), `Route ${route} serves SPA index.html`);
     }
 
-    const blocked = await fetch(`${baseHttp}/server/index.js`);
-    assert.equal(blocked.status, 404, 'Server source files must not be publicly served');
+    const blockedPaths = [
+      '/server/index.js',
+      '/package.json',
+      '/.gitignore',
+      '/.git/HEAD',
+      '/tests/simulation.test.js',
+    ];
+    for (const p of blockedPaths) {
+      const res = await fetch(`${baseHttp}${p}`);
+      assert.equal(res.status, 404, `Sensitive path ${p} must return 404`);
+    }
+
+    // Malformed percent-encoding must return 400 without crashing the server
+    const malformed = await fetch(`${baseHttp}/%E0%A4%A`);
+    assert.equal(malformed.status, 400, 'Malformed URI returns 400 Bad Request');
+
+    // Public static assets & security headers work properly
+    const cssRes = await fetch(`${baseHttp}/css/style.css`);
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(cssRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+
+    // Cross-origin WebSocket upgrade (CSWSH) must be rejected with 403
+    const cswshStatus = await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: '/ws/world',
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Version': '13',
+          Origin: 'https://evil.example',
+        },
+      });
+      req.on('response', (res) => resolve(res.statusCode));
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(cswshStatus, 403, 'Cross-origin WebSocket upgrade rejected with 403');
 
     const statusRes = await fetch(`${baseHttp}/api/world/status`);
     assert.equal(statusRes.status, 200);
@@ -97,6 +137,7 @@ test('World server serves subpaths, blocks private paths, syncs multi-client act
 
       // Separate rate keys for testing two independent visitors on localhost
       const wsClients = [...srv1.engine.clients];
+      assert.equal(wsClients[0].ip, '127.0.0.1');
       wsClients[0].rateKey = 'visitor-a';
       wsClients[1].rateKey = 'visitor-b';
 
@@ -133,6 +174,10 @@ test('World server serves subpaths, blocks private paths, syncs multi-client act
       const afterAdd = await addSeenByA;
       assert.equal(afterAdd.creatures.length, 15);
       assert.ok(afterAdd.event.name && !/\d/.test(afterAdd.event.name));
+
+      // Verify rate-limit map pruning clears expired entries
+      srv1.engine.pruneRateLimits(Date.now() + 10000);
+      assert.equal(srv1.engine.rateLimits.size, 0, 'Expired rate-limit entries are pruned');
     } finally {
       clientA.ws.close();
       clientB.ws.close();
