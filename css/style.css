@@ -19,6 +19,15 @@
   --sand-color: #5b7178;
   --rock-color: #4a626b;
   --weed-color: #38a169;
+  --theme-transition: 1.4s;
+}
+
+body[data-cycle-pace="fast"] {
+  --theme-transition: 0.55s;
+}
+
+body[data-cycle-pace="rapid"] {
+  --theme-transition: 0.14s;
 }
 
 body[data-theme="day"] {
@@ -97,7 +106,7 @@ html, body {
   font-size: 13px;
   user-select: none;
   -webkit-user-select: none;
-  transition: background-color 1.4s ease, color 1.4s ease;
+  transition: background-color var(--theme-transition) ease, color var(--theme-transition) ease;
 }
 
 .app-shell {
@@ -205,7 +214,7 @@ html, body {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   flex-wrap: wrap;
-  transition: background-color 1.4s ease, border-color 1.4s ease;
+  transition: background-color var(--theme-transition) ease, border-color var(--theme-transition) ease;
 }
 
 .brand {
@@ -508,7 +517,7 @@ html, body {
   border-radius: 8px;
   box-shadow: var(--tank-glow);
   overflow: hidden;
-  transition: background-color 1.4s ease, border-color 1.4s ease, box-shadow 1.4s ease;
+  transition: background-color var(--theme-transition) ease, border-color var(--theme-transition) ease, box-shadow var(--theme-transition) ease;
 }
 
 .tank {
@@ -537,7 +546,7 @@ html, body {
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  transition: background-color 1.4s ease, border-color 1.4s ease;
+  transition: background-color var(--theme-transition) ease, border-color var(--theme-transition) ease;
 }
 
 .panel-header {
@@ -706,7 +715,7 @@ html, body {
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
-  transition: background-color 1.4s ease, border-color 1.4s ease;
+  transition: background-color var(--theme-transition) ease, border-color var(--theme-transition) ease;
 }
 
 .deck-row {

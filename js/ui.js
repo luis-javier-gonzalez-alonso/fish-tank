@@ -168,6 +168,10 @@ export class TankUI {
     if (document.body.dataset.theme !== resolved) {
       document.body.dataset.theme = resolved;
     }
+    const pace = this.tank.speed >= 86400 ? 'rapid' : this.tank.speed >= 3600 ? 'fast' : 'normal';
+    if (document.body.dataset.cyclePace !== pace) {
+      document.body.dataset.cyclePace = pace;
+    }
   }
 
   isConfigOpen() {

@@ -272,7 +272,7 @@ function findCourtshipMate(c, tank) {
   return bestMate;
 }
 
-export function updateNaturalBreeding(tank, dt) {
+export function updateNaturalBreeding(tank, dt, coarseMode = false) {
   if (!tank.isFeatureEnabled('naturalBreeding')) return;
   if (tank.creatures.length >= CONFIG.MAX_CREATURES || dt <= 0) return;
 
@@ -297,12 +297,14 @@ export function updateNaturalBreeding(tank, dt) {
     if (currentPop >= maxPop) continue;
 
     const meanWaitSec = (sp.breed?.meanWaitHours ?? 2.0) * 3600;
-    const pairChance = Math.min(0.25, dt / meanWaitSec);
+    // In coarse/high-speed steps, mates cannot move multiple times per substep, so use encounter-adjusted probability
+    const encounterScale = coarseMode ? 0.55 : 1.0;
+    const pairChance = Math.min(0.30, (dt / meanWaitSec) * encounterScale);
 
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j];
       if (b.speciesId !== a.speciesId || b.breedCooldownSec > 0) continue;
-      if (Math.hypot(a.x - b.x, a.y - b.y) > CONFIG.BREED_PROXIMITY_RADIUS) continue;
+      if (!coarseMode && Math.hypot(a.x - b.x, a.y - b.y) > CONFIG.BREED_PROXIMITY_RADIUS) continue;
 
       if (Math.random() < pairChance) {
         const minClutch = sp.breed?.offspringMin ?? 1;

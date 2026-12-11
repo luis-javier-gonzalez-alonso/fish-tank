@@ -108,34 +108,38 @@ test('food durability, removal of pellets, random abundant flakes, and algaeRepr
 
   // Durable flakes survive 30 sim min, expire after 90+ sim min; minnows & algae persist
   const tOn = new Tank(90, 32);
-  tOn.advanceToNextCycle(new Date('2026-06-01T22:00:00')); // Force daytime for faster photosynthesis check
+  tOn.timeOfDaySec = 11 * 3600; // Start at 11:00 AM (daytime)
   tOn.setFeature('algaeReproduction', true);
   tOn.dropFood('flakes', 30, 5);
   tOn.dropFood('minnows', 50, 14);
   tOn.dropFood('algae', 60, 29.9, { settled: true });
-  tOn.speed = 300;
-  for (let k = 1; k <= 120; k++) tOn.step(0.05, k); // 1800s (30m)
+  tOn.speed = 60;
+  for (let k = 1; k <= 600; k++) tOn.step(0.05, k); // 1800s (30m)
   assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 1, 'Durable flakes survive 30 sim minutes');
 
-  for (let k = 121; k <= 400; k++) tOn.step(0.05, k); // total 6000s (100m > 90m)
+  tOn.speed = 3600; // 1h/s (180s/tick)
+  for (let k = 1; k <= 25; k++) tOn.step(0.05, k); // +4500s (total 6300s > 5400s)
   assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 0, 'Flakes eventually dissolve after lifetime');
   assert.equal(tOn.foods.filter((f) => f.type === 'minnows').length, 1, 'Minnows never expire');
 
   // Balanced algae spreads over several sim hours (not instantaneously)
-  tOn.speed = 1000;
-  for (let k = 1; k <= 700; k++) tOn.step(0.05, k); // +35,000s (~9.7h)
+  tOn.speed = 86400; // 1d/s (4320s/tick)
+  for (let k = 1; k <= 12; k++) tOn.step(0.05, k); // +14.4 sim hours
   assert.ok(tOn.foods.filter((f) => f.type === 'algae').length >= 2, 'Algae reproduces over multi-hour window');
 
   // Algae reproduction DISABLED
   const tOff = new Tank(90, 32);
   tOff.setFeature('algaeReproduction', false);
   tOff.dropFood('algae', 60, 29.9, { settled: true });
-  tOff.speed = 1000;
-  for (let k = 1; k <= 700; k++) tOff.step(0.05, k);
+  tOff.speed = 86400;
+  for (let k = 1; k <= 12; k++) tOff.step(0.05, k);
   assert.equal(tOff.foods.filter((f) => f.type === 'algae').length, 1, 'Algae does not reproduce when flag disabled');
 });
 
 test('autoFeedFlakes and autoFeedSmart feature flags supply needed food automatically', () => {
+  // Verify exact new speed presets: Pause, 1s/s, 1m/s, 1h/s, 1d/s
+  assert.deepEqual(CONFIG.SPEEDS, [0, 1, 60, 3600, 86400]);
+
   // autoFeedFlakes drops only flakes for hungry flake-eaters, NOT minnows for hungry sharks
   const tFlakes = new Tank(90, 32);
   tFlakes.setFeature('autoFeedFlakes', true);
@@ -144,12 +148,12 @@ test('autoFeedFlakes and autoFeedSmart feature flags supply needed food automati
   const shark = tFlakes.addCreature('shark', { stage: 0, x: 65, y: 16, silent: true });
   guppy.hunger = getStageDef(guppy).maxHunger * 0.35;
   shark.hunger = getStageDef(shark).maxHunger * 0.35;
-  tFlakes.speed = 1000;
+  tFlakes.speed = 60;
   tFlakes.step(0.05, 1);
   assert.equal(tFlakes.foods.filter((f) => f.type === 'flakes').length, CONFIG.FLAKE_DROP_COUNT);
   assert.equal(tFlakes.foods.filter((f) => f.type === 'minnows').length, 0, 'autoFeedFlakes does not spawn minnows');
 
-  // autoFeedSmart supplies all needed types (flakes + minnows + algae)
+  // autoFeedSmart supplies all needed primary types (flakes + minnows + algae)
   const tSmart = new Tank(90, 32);
   tSmart.setFeature('autoFeedSmart', true);
   const g2 = tSmart.addCreature('guppy', { stage: 0, x: 25, y: 12, silent: true });
@@ -158,12 +162,11 @@ test('autoFeedFlakes and autoFeedSmart feature flags supply needed food automati
   g2.hunger = getStageDef(g2).maxHunger * 0.35;
   s2.hunger = getStageDef(s2).maxHunger * 0.35;
   c2.hunger = getStageDef(c2).maxHunger * 0.35;
-  tSmart.speed = 1000;
+  tSmart.speed = 60;
   tSmart.step(0.05, 1);
   assert.ok(tSmart.foods.some((f) => f.type === 'flakes'), 'Smart autofeed drops flakes');
   assert.ok(tSmart.foods.some((f) => f.type === 'minnows'), 'Smart autofeed releases minnows');
-  // Catfish can eat flakes or algae, so check standalone algae-only scenario too:
-  assert.ok(CONFIG.SPEEDS.includes(1000), '1000x speed preset exists');
+  assert.ok(tSmart.foods.some((f) => f.type === 'algae'), 'Smart autofeed drops algae for bottom dwellers');
 });
 
 test('minnows enter from side edge and move to calculated target before roaming', () => {
@@ -207,18 +210,53 @@ test('feature flags, normalized coords, facing dir, traits, and rename persist c
   assert.ok(Math.abs(restored.x - 60) < 1, `Expected normalized x≈60, got ${restored.x}`);
 });
 
-test('ongoing auto day/night cycle shifts phase and keeps advancing automatically', () => {
+test('day/night cycle advances automatically with passing simulation time and supports Go to X', () => {
   const tank = new Tank(90, 32);
-  const noon = new Date('2026-06-01T14:00:00');
-  assert.equal(tank.getResolvedTheme(noon), 'day');
-  assert.equal(tank.getNextCycleTarget(noon).label, 'Night');
+  tank.timeOfDaySec = 14 * 3600; // 14:00 -> day
+  assert.equal(tank.getResolvedTheme(), 'day');
+  assert.equal(tank.getNextCycleTarget().label, 'Night');
 
-  tank.advanceToNextCycle(noon);
-  assert.equal(tank.getResolvedTheme(noon), 'night');
-  assert.equal(tank.getNextCycleTarget(noon).label, 'Day');
+  // Advance 4.5 sim hours at 1h/s (90 ticks * 180s = 16200s -> 18:30 twilight)
+  tank.speed = 3600;
+  for (let k = 1; k <= 90; k++) tank.step(0.05, k);
+  assert.equal(tank.getResolvedTheme(), 'twilight');
 
-  const tenHoursLater = new Date('2026-06-02T00:00:00');
-  assert.equal(tank.getResolvedTheme(tenHoursLater), 'day');
+  // Advance another 3.5 sim hours (70 ticks -> 22:00 night)
+  for (let k = 1; k <= 70; k++) tank.step(0.05, k);
+  assert.equal(tank.getResolvedTheme(), 'night');
+  assert.equal(tank.getNextCycleTarget().label, 'Day');
+
+  // Manual shift jumps immediately to Day and continues advancing from there
+  tank.advanceToNextCycle();
+  assert.equal(tank.getResolvedTheme(), 'day');
+  assert.equal(tank.getNextCycleTarget().label, 'Night');
+
+  // Verify timeOfDaySec persists cleanly across save/load
+  const restored = new Tank(90, 32);
+  restored.loadFromJSON(tank.toJSON());
+  assert.equal(restored.getResolvedTheme(), 'day');
+});
+
+test('1d/s rapid simulation stays biologically stable over 10 simulated days', () => {
+  const tank = new Tank(100, 32);
+  tank.setFeature('autoFeedSmart', true);
+  tank.setFeature('oldAgeDeath', true);
+  tank.setFeature('autoCleanDead', true);
+  tank.setFeature('naturalBreeding', true);
+  tank.addCreature('guppy', { stage: 0, silent: true });
+  tank.addCreature('guppy', { stage: 0, silent: true });
+  tank.addCreature('shark', { stage: 0, silent: true });
+  tank.addCreature('shark', { stage: 0, silent: true });
+
+  tank.speed = 86400; // 1 day per real second (200 ticks = 10 sim days)
+  const seenThemes = new Set();
+  for (let k = 1; k <= 200; k++) {
+    tank.step(0.05, k);
+    seenThemes.add(tank.getResolvedTheme());
+  }
+  assert.ok(seenThemes.has('day') && seenThemes.has('night'), 'Rapid 1d/s cycles through day and night');
+  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'guppy').length > 0, 'Guppies survive 10 days at 1d/s');
+  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'shark').length > 0, 'Sharks survive 10 days at 1d/s');
 });
 
 test('naturalBreeding flag spawns Juvenile fry only when enabled', () => {
@@ -259,9 +297,8 @@ test('livingAtmosphere toggles sunbeams/night dust and FOOD_TYPES nutrition used
   const pre = { innerHTML: '' };
   const renderer = new AsciiRenderer(pre);
   const tank = new Tank(90, 32);
-  tank.advanceToNextCycle(new Date('2026-06-01T22:00:00')); // shift to day
-  const dayDate = new Date('2026-06-01T22:00:00');
-  assert.equal(tank.getResolvedTheme(dayDate), 'day');
+  tank.timeOfDaySec = 11 * 3600; // daytime
+  assert.equal(tank.getResolvedTheme(), 'day');
 
   tank.setFeature('livingAtmosphere', true);
   renderer.render(tank, 10);
@@ -286,9 +323,9 @@ test('stage-scaled hunger endurance makes Elders last longer than Juveniles', ()
   elder.hunger = getStageDef(elder).maxHunger;
 
   tank.setFeature('oldAgeDeath', false);
-  tank.speed = 1000;
-  // Advance 4 sim hours (288 ticks * 50s = 14400s) before Juvenile grows into Adult
-  for (let k = 1; k <= 288; k++) tank.step(0.05, k);
+  tank.speed = 3600;
+  // Advance 4 sim hours (80 ticks * 180s = 14400s) before Juvenile grows into Adult
+  for (let k = 1; k <= 80; k++) tank.step(0.05, k);
 
   assert.equal(juv.stage, 0, 'Juvenile should still be stage 0 for direct comparison');
   const juvPct = juv.hunger / getStageDef(juv).maxHunger;
@@ -333,16 +370,16 @@ test('autoCleanDead decomposes deceased fish automatically and lets scavengers c
   tDecay.setFeature('autoCleanDead', true);
   const deadFish = tDecay.addCreature('guppy', { stage: 0, alive: false, silent: true });
   assert.equal(tDecay.creatures.length, 1);
-  tDecay.speed = 1000;
-  for (let k = 1; k <= 320; k++) tDecay.step(0.05, k); // 16,000s > 14,400s (4h)
+  tDecay.speed = 3600;
+  for (let k = 1; k <= 90; k++) tDecay.step(0.05, k); // 16,200s > 14,400s (4h)
   assert.equal(tDecay.creatures.includes(deadFish), false, 'Dead fish auto-cleans after decay window');
 
   // When autoCleanDead is OFF, dead fish stays until manually cleared
   const tKeep = new Tank(90, 32);
   tKeep.setFeature('autoCleanDead', false);
   tKeep.addCreature('guppy', { stage: 0, alive: false, silent: true });
-  tKeep.speed = 1000;
-  for (let k = 1; k <= 320; k++) tKeep.step(0.05, k);
+  tKeep.speed = 3600;
+  for (let k = 1; k <= 90; k++) tKeep.step(0.05, k);
   assert.equal(tKeep.creatures.length, 1, 'Dead fish remains when autoCleanDead is off');
 
   // Bottom scavenger cleans up sunken dead fish

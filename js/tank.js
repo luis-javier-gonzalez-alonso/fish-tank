@@ -18,6 +18,10 @@ import {
   updateNaturalBreeding,
 } from './creature.js';
 
+function getLocalTimeOfDaySec(date = new Date()) {
+  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
+
 export class Tank {
   constructor(cols = 96, rows = 34) {
     this.cols = cols;
@@ -30,7 +34,7 @@ export class Tank {
     this.decor = [];
     this.elapsedSec = 0;
     this.speed = CONFIG.DEFAULT_SPEED;
-    this.cycleOffsetHours = 0;
+    this.timeOfDaySec = getLocalTimeOfDaySec(); // Advances automatically with simulation time
     this.selectedCreatureId = null;
     this.features = { ...DEFAULT_FEATURES };
     this.audio = null;
@@ -334,31 +338,29 @@ export class Tank {
     }
   }
 
-  getEffectiveHour(date = new Date()) {
-    const localHour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
-    return (((localHour + this.cycleOffsetHours) % 24) + 24) % 24;
+  getEffectiveHour() {
+    return (((this.timeOfDaySec / 3600) % 24) + 24) % 24;
   }
 
-  getResolvedTheme(date = new Date()) {
-    const hour = this.getEffectiveHour(date);
+  getResolvedTheme() {
+    const hour = this.getEffectiveHour();
     if (hour >= 7.5 && hour < 17.5) return 'day';
     if ((hour >= 6 && hour < 7.5) || (hour >= 17.5 && hour < 19.5)) return 'twilight';
     return 'night';
   }
 
-  getNextCycleTarget(date = new Date()) {
-    const theme = this.getResolvedTheme(date);
-    const hour = this.getEffectiveHour(date);
+  getNextCycleTarget() {
+    const theme = this.getResolvedTheme();
+    const hour = this.getEffectiveHour();
     if (theme === 'day') return { theme: 'night', label: 'Night', targetHour: 22 };
     if (theme === 'night') return { theme: 'day', label: 'Day', targetHour: 11 };
     if (hour < 12) return { theme: 'day', label: 'Day', targetHour: 11 };
     return { theme: 'night', label: 'Night', targetHour: 22 };
   }
 
-  advanceToNextCycle(date = new Date()) {
-    const target = this.getNextCycleTarget(date);
-    const localHour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
-    this.cycleOffsetHours = (((target.targetHour - localHour) % 24) + 24) % 24;
+  advanceToNextCycle() {
+    const target = this.getNextCycleTarget();
+    this.timeOfDaySec = target.targetHour * 3600;
     return target;
   }
 
@@ -430,34 +432,172 @@ export class Tank {
     }
   }
 
+  stepCoarseBiology(dt) {
+    this.timeOfDaySec = (this.timeOfDaySec + dt) % 86400;
+
+    if (this.creatures.length === 0) {
+      // Still expire/reproduce foods even if tank is empty
+      this.stepCoarseFoods(dt);
+      return;
+    }
+
+    const aliveList = this.creatures.filter((c) => c.alive);
+    if (aliveList.length > 0) {
+      this.elapsedSec += dt;
+      this.updateAutoFeeders(dt, true);
+
+      // Hungriest creatures eat available preferred food first
+      const byHunger = [...aliveList].sort(
+        (a, b) => a.hunger / getStageDef(a).maxHunger - b.hunger / getStageDef(b).maxHunger,
+      );
+      for (const c of byHunger) {
+        const sp = SPECIES[c.speciesId];
+        const st = getStageDef(c);
+        if (c.hunger < st.maxHunger * 0.88) {
+          const foodIdx = this.foods.findIndex((f) => sp.diet.includes(f.type));
+          if (foodIdx >= 0) {
+            const f = this.foods.splice(foodIdx, 1)[0];
+            const foodDef = FOOD_TYPES[f.type];
+            c.hunger = Math.min(st.maxHunger, c.hunger + (foodDef ? foodDef.nutrition : 2.5));
+            c.eatenCount += 1;
+            c.wasHunting = false;
+          }
+        }
+      }
+    }
+
+    this.stepCoarseFoods(dt);
+
+    for (const c of [...this.creatures]) {
+      if (!this.creatures.includes(c)) continue;
+      updateCreatureBiology(c, dt, this);
+    }
+
+    if (aliveList.length > 0) {
+      updateNaturalBreeding(this, dt, true);
+    }
+
+    // Scavenger cleanup of sunken dead fish during coarse steps
+    if (this.isFeatureEnabled('autoCleanDead')) {
+      const scavengers = this.creatures.filter((c) => c.alive && SPECIES[c.speciesId]?.isScavenger);
+      if (scavengers.length > 0) {
+        for (const dead of [...this.creatures]) {
+          if (dead.alive || dead.deadAgeSec < CONFIG.DEAD_FLOAT_SEC) continue;
+          const scav = scavengers.find((s) => s.hunger < getStageDef(s).maxHunger * 0.9);
+          if (scav && Math.random() < Math.min(0.5, dt / 600)) {
+            scav.hunger = Math.min(getStageDef(scav).maxHunger, scav.hunger + 3.5);
+            scav.eatenCount += 1;
+            this.removeCreatureById(dead.id);
+          }
+        }
+      }
+    }
+
+    // Desperation predation (majority species priority)
+    const huntProb = Math.min(0.45, dt / 750);
+    for (const hunter of [...this.creatures]) {
+      if (!hunter.alive || !this.creatures.includes(hunter)) continue;
+      const sp = SPECIES[hunter.speciesId];
+      const st = getStageDef(hunter);
+      const hungerRatio = hunter.hunger / st.maxHunger;
+      if (
+        hunter.stage >= sp.minHuntStage &&
+        sp.desperationThreshold > 0 &&
+        hungerRatio <= sp.desperationThreshold &&
+        !this.foods.some((f) => sp.diet.includes(f.type))
+      ) {
+        const prey = selectMajorityPrey(hunter, this);
+        if (prey && Math.random() < huntProb) {
+          const preyTier = getSizeTier(prey);
+          hunter.hunger = Math.min(st.maxHunger, hunter.hunger + preyTier * 5.5 + 4.5);
+          hunter.eatenCount += 1;
+          hunter.wasHunting = false;
+          this.removeCreatureById(prey.id);
+        }
+      }
+    }
+  }
+
+  stepCoarseFoods(dt) {
+    const lightFactor = getAlgaeLightFactor(this.getResolvedTheme());
+    for (let i = this.foods.length - 1; i >= 0; i--) {
+      const f = this.foods[i];
+      const def = FOOD_TYPES[f.type];
+      f.ageSec += dt;
+      const lifetime = def?.lifetimeSec ?? CONFIG.FLAKE_LIFETIME_SEC;
+      if (def?.expires && f.ageSec >= lifetime) {
+        this.foods.splice(i, 1);
+        continue;
+      }
+      if (f.type === 'minnows' && f.entering) {
+        f.x = f.entryTargetX;
+        f.y = f.entryTargetY;
+        f.entering = false;
+      }
+      if (f.type === 'algae') {
+        f.settled = true;
+        f.y = this.rows - 2.1;
+        if (this.isFeatureEnabled('algaeReproduction')) {
+          f.spreadAgeSec += dt * lightFactor;
+          if (f.spreadAgeSec >= f.nextSpreadSec) {
+            f.spreadAgeSec = 0;
+            f.nextSpreadSec = rollAlgaeSpreadSec();
+            tryReproduceAlgae(f, this);
+          }
+        }
+      }
+    }
+  }
+
   step(realDtSec, tickCount) {
     if (this.speed === 0) return;
 
     const simDt = Math.max(0, Math.min(realDtSec, 2)) * this.speed;
-    const aliveAny = this.creatures.some((c) => c.alive);
-    if (aliveAny) {
-      this.elapsedSec += simDt;
-    }
 
     if (this.recentNewcomerTimer > 0) {
       this.recentNewcomerTimer -= 1;
       if (this.recentNewcomerTimer <= 0) this.recentNewcomerId = null;
     }
 
-    const motionScale = this.speed <= 1 ? 1 : 1 + Math.log10(this.speed) * 0.45;
+    const motionScale = this.speed <= 1 ? 1 : Math.min(2.2, 1 + Math.log10(this.speed) * 0.4);
 
-    this.updateAutoFeeders(simDt, false);
-    updateFoods(this, simDt, tickCount);
+    if (this.speed >= 3600) {
+      // High-speed simulation (1h/s, 1d/s): substep biology cleanly so ecosystem stays accurate & stable
+      let remaining = simDt;
+      const maxSub = CONFIG.HIGH_SPEED_SUBSTEP_SEC;
+      while (remaining > 0) {
+        const subDt = Math.min(maxSub, remaining);
+        remaining -= subDt;
+        this.stepCoarseBiology(subDt);
+      }
+      // Keep visual movement & food animation lively every frame
+      updateFoods(this, 0, tickCount);
+      for (const c of [...this.creatures]) {
+        if (!this.creatures.includes(c)) continue;
+        updateCreatureMotionAndAI(c, motionScale, tickCount, this);
+      }
+    } else {
+      // Standard spatial simulation (1s/s, 1m/s)
+      this.timeOfDaySec = (this.timeOfDaySec + simDt) % 86400;
+      const aliveAny = this.creatures.some((c) => c.alive);
+      if (aliveAny) {
+        this.elapsedSec += simDt;
+      }
 
-    for (const c of [...this.creatures]) {
-      updateCreatureBiology(c, simDt, this);
-    }
+      this.updateAutoFeeders(simDt, false);
+      updateFoods(this, simDt, tickCount);
 
-    updateNaturalBreeding(this, simDt);
+      for (const c of [...this.creatures]) {
+        if (!this.creatures.includes(c)) continue;
+        updateCreatureBiology(c, simDt, this);
+      }
 
-    for (const c of [...this.creatures]) {
-      if (!this.creatures.includes(c)) continue;
-      updateCreatureMotionAndAI(c, motionScale, tickCount, this);
+      updateNaturalBreeding(this, simDt, false);
+
+      for (const c of [...this.creatures]) {
+        if (!this.creatures.includes(c)) continue;
+        updateCreatureMotionAndAI(c, motionScale, tickCount, this);
+      }
     }
 
     // Air-stone rock bubbler stream (when livingAtmosphere enabled)
@@ -502,82 +642,11 @@ export class Tank {
     while (remaining > 0) {
       const dt = Math.min(step, remaining);
       remaining -= dt;
-
-      if (this.creatures.length === 0) break;
-      const aliveList = this.creatures.filter((c) => c.alive);
-      if (aliveList.length === 0 && !this.isFeatureEnabled('autoCleanDead')) break;
-
-      if (aliveList.length > 0) {
-        this.elapsedSec += dt;
-        this.updateAutoFeeders(dt, true);
+      if (this.creatures.length === 0 && this.foods.length === 0) {
+        this.timeOfDaySec = (this.timeOfDaySec + remaining + dt) % 86400;
+        break;
       }
-
-      for (const c of aliveList) {
-        const sp = SPECIES[c.speciesId];
-        const st = getStageDef(c);
-        if (c.hunger < st.maxHunger * 0.9) {
-          const foodIdx = this.foods.findIndex((f) => sp.diet.includes(f.type));
-          if (foodIdx >= 0) {
-            const f = this.foods.splice(foodIdx, 1)[0];
-            const foodDef = FOOD_TYPES[f.type];
-            c.hunger = Math.min(st.maxHunger, c.hunger + (foodDef ? foodDef.nutrition : 2.5));
-          }
-        }
-      }
-
-      for (let i = this.foods.length - 1; i >= 0; i--) {
-        const f = this.foods[i];
-        const def = FOOD_TYPES[f.type];
-        f.ageSec += dt;
-        const lifetime = def?.lifetimeSec ?? CONFIG.FLAKE_LIFETIME_SEC;
-        if (def?.expires && f.ageSec >= lifetime) {
-          this.foods.splice(i, 1);
-          continue;
-        }
-        if (f.type === 'algae') {
-          f.settled = true;
-          f.y = this.rows - 2.1;
-          if (this.isFeatureEnabled('algaeReproduction')) {
-            const simDate = new Date(Date.now() - remaining * 1000);
-            f.spreadAgeSec += dt * getAlgaeLightFactor(this.getResolvedTheme(simDate));
-            if (f.spreadAgeSec >= f.nextSpreadSec) {
-              f.spreadAgeSec = 0;
-              f.nextSpreadSec = rollAlgaeSpreadSec();
-              tryReproduceAlgae(f, this);
-            }
-          }
-        }
-      }
-
-      for (const c of [...this.creatures]) {
-        if (!this.creatures.includes(c)) continue;
-        updateCreatureBiology(c, dt, this);
-      }
-
-      if (aliveList.length > 0) {
-        updateNaturalBreeding(this, dt);
-      }
-
-      for (const hunter of [...this.creatures]) {
-        if (!hunter.alive || !this.creatures.includes(hunter)) continue;
-        const sp = SPECIES[hunter.speciesId];
-        const st = getStageDef(hunter);
-        const hungerRatio = hunter.hunger / st.maxHunger;
-        if (
-          hunter.stage >= sp.minHuntStage &&
-          sp.desperationThreshold > 0 &&
-          hungerRatio <= sp.desperationThreshold &&
-          !this.foods.some((f) => sp.diet.includes(f.type))
-        ) {
-          const prey = selectMajorityPrey(hunter, this);
-          if (prey && Math.random() < 0.08) {
-            const preyTier = getSizeTier(prey);
-            hunter.hunger = Math.min(st.maxHunger, hunter.hunger + preyTier * 5.5 + 4.5);
-            hunter.eatenCount += 1;
-            this.removeCreatureById(prey.id);
-          }
-        }
-      }
+      this.stepCoarseBiology(dt);
     }
 
     return true;
@@ -604,7 +673,7 @@ export class Tank {
       savedRows: this.rows,
       elapsedSec: +this.elapsedSec.toFixed(1),
       speed: this.speed,
-      cycleOffsetHours: +this.cycleOffsetHours.toFixed(4),
+      timeOfDaySec: +this.timeOfDaySec.toFixed(1),
       selectedCreatureId: this.selectedCreatureId,
       features: { ...this.features },
       creatures: this.creatures.map((c) => ({
@@ -650,7 +719,13 @@ export class Tank {
 
     this.elapsedSec = Number.isFinite(data.elapsedSec) ? Math.max(0, data.elapsedSec) : 0;
     this.speed = CONFIG.SPEEDS.includes(data.speed) ? data.speed : CONFIG.DEFAULT_SPEED;
-    this.cycleOffsetHours = Number.isFinite(data.cycleOffsetHours) ? data.cycleOffsetHours : 0;
+    if (Number.isFinite(data.timeOfDaySec)) {
+      this.timeOfDaySec = ((data.timeOfDaySec % 86400) + 86400) % 86400;
+    } else if (Number.isFinite(data.cycleOffsetHours)) {
+      this.timeOfDaySec = (((getLocalTimeOfDaySec() + data.cycleOffsetHours * 3600) % 86400) + 86400) % 86400;
+    } else {
+      this.timeOfDaySec = getLocalTimeOfDaySec();
+    }
     this.selectedCreatureId = data.selectedCreatureId || null;
 
     // Merge saved feature flags with defaults cleanly

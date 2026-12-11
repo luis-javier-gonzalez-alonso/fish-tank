@@ -56,6 +56,8 @@ function frame() {
         stepped = true;
       }
       if (stepped || dirty) {
+        ui.applyTheme();
+        ui.updateCycleButton();
         renderer.render(tank, tickCount);
         dirty = false;
         if (tickCount % 5 === 0) {

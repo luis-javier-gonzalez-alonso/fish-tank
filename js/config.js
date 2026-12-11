@@ -120,13 +120,14 @@ export const TRAITS = ['Playful', 'Curious', 'Chill', 'Shy', 'Glutton'];
 export const CONFIG = {
   // Simulation timing
   TICK_MS: 50, // 20 FPS, matching POC smoothness
-  BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours for 100% -> 0% at 1x
+  BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours
   MAX_OFFLINE_CATCHUP_SEC: 7 * 86400, // Cap offline catch-up at 7 days
   OFFLINE_STEP_SEC: 60, // Coarse step size for offline catch-up
+  HIGH_SPEED_SUBSTEP_SEC: 180, // Max 3 sim min per biological substep at 1h/s & 1d/s
   AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s when active
 
-  // Speed presets
-  SPEEDS: [0, 1, 10, 60, 300, 1000],
+  // Speed presets (sim seconds per real second): Pause, 1s/s, 1m/s, 1h/s, 1d/s
+  SPEEDS: [0, 1, 60, 3600, 86400],
   DEFAULT_SPEED: 1,
 
   // Tank grid sizing constraints
