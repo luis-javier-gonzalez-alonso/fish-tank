@@ -18,11 +18,10 @@ export class Tank {
     this.bubbles = [];
     this.seaweeds = [];
     this.decor = [];
-    this.events = [];
     this.elapsedSec = 0;
     this.lastTimestamp = Date.now();
     this.speed = CONFIG.DEFAULT_SPEED;
-    this.dayNightMode = 'auto'; // 'auto' | 'day' | 'night'
+    this.cycleOffsetHours = 0; // Ongoing auto-cycle offset in hours
     this.selectedCreatureId = null;
 
     this.rebuildScenery();
@@ -32,7 +31,6 @@ export class Tank {
     this.creatures = [];
     this.foods = [];
     this.bubbles = [];
-    this.events = [];
     this.elapsedSec = 0;
     this.lastTimestamp = Date.now();
     this.selectedCreatureId = null;
@@ -43,12 +41,9 @@ export class Tank {
     this.addCreature('guppy', { stage: 0, name: 'Lumi', x: this.cols * 0.33, y: this.rows * 0.40 });
     this.addCreature('goldfish', { stage: 0, name: 'Sunny', x: this.cols * 0.72, y: this.rows * 0.46 });
     this.addCreature('catfish', { stage: 0, name: 'Whiskers', x: this.cols * 0.45, y: this.rows - 3.5 });
-
-    this.logEvent('Welcome to your ASCII Fish Tank! Pick a food type below and click to feed.', 'info');
   }
 
   rebuildScenery() {
-    // Distribute swaying seaweed proportionally across tank width
     const weedCount = Math.max(6, Math.min(18, Math.floor(this.cols / 11)));
     this.seaweeds = [];
     for (let i = 0; i < weedCount; i++) {
@@ -59,7 +54,6 @@ export class Tank {
       this.seaweeds.push({ x, height, seed: i });
     }
 
-    // Subtle floor rocks & small coral accents
     const decorCount = Math.max(3, Math.min(9, Math.floor(this.cols / 22)));
     this.decor = [];
     for (let i = 0; i < decorCount; i++) {
@@ -95,17 +89,12 @@ export class Tank {
 
   addCreature(speciesId, opts = {}) {
     if (this.creatures.length >= CONFIG.MAX_CREATURES) {
-      this.logEvent(`Tank is at capacity (${CONFIG.MAX_CREATURES} creatures).`, 'warn');
       return null;
     }
     const creature = createCreature(speciesId, this, opts);
     this.creatures.push(creature);
     for (let i = 0; i < 3; i++) {
       this.spawnBubble(creature.x + (Math.random() - 0.5) * 3, creature.y);
-    }
-    if (!opts.silent) {
-      const sp = SPECIES[creature.speciesId];
-      this.logEvent(`Added ${creature.name} (${sp.name}) to the tank.`, 'info');
     }
     return creature;
   }
@@ -125,41 +114,112 @@ export class Tank {
   clearDeadCreatures() {
     const before = this.creatures.length;
     this.creatures = this.creatures.filter((c) => c.alive);
-    const removed = before - this.creatures.length;
     if (this.selectedCreatureId && !this.creatures.some((c) => c.id === this.selectedCreatureId)) {
       this.selectedCreatureId = null;
     }
-    if (removed > 0) {
-      this.logEvent(`Cleared ${removed} deceased creature${removed > 1 ? 's' : ''}.`, 'info');
-    }
-    return removed;
+    return before - this.creatures.length;
   }
 
   dropFood(typeId, x, y) {
     if (this.foods.length >= CONFIG.MAX_FOODS) {
-      // Remove oldest food so clicking always feels responsive
       this.foods.shift();
     }
     const clampedX = Math.max(3, Math.min(this.cols - 4, x));
     const clampedY = Math.max(2, Math.min(this.rows - 2.3, y));
+    const f = createFood(typeId, clampedX, clampedY, this.cols);
+    this.foods.push(f);
+    this.spawnBubble(clampedX, clampedY);
+    return f;
+  }
 
-    // Flakes drop as a small pinch (2 pieces), others drop 1
-    const count = typeId === 'flakes' ? 2 : 1;
-    for (let i = 0; i < count; i++) {
-      if (this.foods.length >= CONFIG.MAX_FOODS) break;
-      const ox = i === 0 ? 0 : (Math.random() - 0.5) * 3;
-      const oy = i === 0 ? 0 : (Math.random() - 0.5) * 1.2;
-      const f = createFood(
-        typeId,
-        Math.max(3, Math.min(this.cols - 4, clampedX + ox)),
-        Math.max(2, Math.min(this.rows - 2.3, clampedY + oy)),
-        this.cols,
-      );
-      this.foods.push(f);
+  // Smart food placement based on food physics & current creature positions
+  addSmartFood(typeId) {
+    const alive = this.creatures.filter((c) => c.alive);
+    const eaters = alive
+      .filter((c) => SPECIES[c.speciesId].diet.includes(typeId))
+      .sort((a, b) => a.hunger / getStageDef(a).maxHunger - b.hunger / getStageDef(b).maxHunger);
+
+    const clampX = (val) => Math.max(5, Math.min(this.cols - 6, val));
+    const clampY = (val) => Math.max(2, Math.min(this.rows - 2.4, val));
+
+    if (typeId === 'flakes') {
+      // Sprinkle a pinch of 3 flakes near the water surface above hungry surface feeders
+      const target = eaters[0];
+      const baseX = target
+        ? clampX(target.x + (Math.random() - 0.5) * 12)
+        : 8 + Math.random() * Math.max(10, this.cols - 16);
+      for (let i = 0; i < 3; i++) {
+        const fx = clampX(baseX + (Math.random() - 0.5) * 10);
+        const fy = clampY(1.8 + Math.random() * 1.4);
+        this.dropFood('flakes', fx, fy);
+      }
+      return;
     }
 
-    this.spawnBubble(clampedX, clampedY);
-    this.spawnBubble(clampedX + (Math.random() - 0.5), clampedY - 0.6);
+    if (typeId === 'pellets') {
+      // Drop 2 meat pellets near the top-upper water ahead of hungry carnivores/omnivores
+      const target = eaters[0];
+      const baseX = target
+        ? clampX(target.x + target.dir * 5 + (Math.random() - 0.5) * 8)
+        : 10 + Math.random() * Math.max(10, this.cols - 20);
+      for (let i = 0; i < 2; i++) {
+        const fx = clampX(baseX + (i === 0 ? -2 : 2) + (Math.random() - 0.5) * 4);
+        const fy = clampY(2.2 + Math.random() * 1.5);
+        this.dropFood('pellets', fx, fy);
+      }
+      return;
+    }
+
+    if (typeId === 'algae') {
+      // Drop 2 algae wafers from upper-mid water so they sink toward bottom feeders or open sand
+      const bottomEaters = eaters.filter((c) => c.speciesId === 'catfish');
+      const target = bottomEaters[0] || eaters[0];
+      const baseX = target
+        ? clampX(target.x + (Math.random() - 0.5) * 14)
+        : 10 + Math.random() * Math.max(10, this.cols - 20);
+      for (let i = 0; i < 2; i++) {
+        const fx = clampX(baseX + (i === 0 ? -3 : 3) + (Math.random() - 0.5) * 5);
+        const fy = clampY(3.0 + Math.random() * 2.0);
+        this.dropFood('algae', fx, fy);
+      }
+      return;
+    }
+
+    if (typeId === 'minnows') {
+      // Release 2 live minnows in open mid-water, away from immediate predator mouths
+      const predators = alive.filter(
+        (c) => c.speciesId === 'jellyfish' || c.speciesId === 'shark' || getSizeTier(c) >= 3,
+      );
+
+      for (let i = 0; i < 2; i++) {
+        let bestX = 8 + Math.random() * Math.max(10, this.cols - 16);
+        let bestY = this.rows * (0.25 + Math.random() * 0.45);
+        let bestScore = -1;
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const cx = 6 + Math.random() * Math.max(8, this.cols - 12);
+          const cy = this.rows * (0.22 + Math.random() * 0.52);
+          let minPredDist = Infinity;
+          for (const p of predators) {
+            const d = Math.hypot(cx - p.x, cy - p.y);
+            if (d < minPredDist) minPredDist = d;
+          }
+          // Prefer open water at least ~14 cells away from jaws
+          const score = Math.min(minPredDist, 26);
+          if (score > bestScore) {
+            bestScore = score;
+            bestX = cx;
+            bestY = cy;
+          }
+        }
+
+        const f = this.dropFood('minnows', clampX(bestX), clampY(bestY));
+        f.dir = bestX > this.cols / 2 ? -1 : 1;
+      }
+      return;
+    }
+
+    this.dropFood(typeId, this.cols * 0.5, 3);
   }
 
   spawnBubble(x, y) {
@@ -167,26 +227,36 @@ export class Tank {
     this.bubbles.push({ x, y });
   }
 
-  logEvent(text, level = 'info') {
-    const day = Math.floor(this.elapsedSec / 86400);
-    this.events.unshift({
-      text,
-      level,
-      day,
-      ts: Date.now(),
-    });
-    if (this.events.length > CONFIG.MAX_EVENTS) {
-      this.events.length = CONFIG.MAX_EVENTS;
-    }
+  // Kept as no-op for clean internal hook compatibility
+  logEvent() {}
+
+  getEffectiveHour(date = new Date()) {
+    const localHour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+    return (((localHour + this.cycleOffsetHours) % 24) + 24) % 24;
   }
 
   getResolvedTheme(date = new Date()) {
-    if (this.dayNightMode === 'day') return 'day';
-    if (this.dayNightMode === 'night') return 'night';
-    const hour = date.getHours() + date.getMinutes() / 60;
+    const hour = this.getEffectiveHour(date);
     if (hour >= 7.5 && hour < 17.5) return 'day';
     if ((hour >= 6 && hour < 7.5) || (hour >= 17.5 && hour < 19.5)) return 'twilight';
     return 'night';
+  }
+
+  getNextCycleTarget(date = new Date()) {
+    const theme = this.getResolvedTheme(date);
+    const hour = this.getEffectiveHour(date);
+    if (theme === 'day') return { theme: 'night', label: 'Night', targetHour: 22 };
+    if (theme === 'night') return { theme: 'day', label: 'Day', targetHour: 11 };
+    // During twilight: dawn transitions to Day, dusk transitions to Night
+    if (hour < 12) return { theme: 'day', label: 'Day', targetHour: 11 };
+    return { theme: 'night', label: 'Night', targetHour: 22 };
+  }
+
+  advanceToNextCycle(date = new Date()) {
+    const target = this.getNextCycleTarget(date);
+    const localHour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+    this.cycleOffsetHours = (((target.targetHour - localHour) % 24) + 24) % 24;
+    return target;
   }
 
   step(realDtSec, tickCount) {
@@ -198,25 +268,19 @@ export class Tank {
       this.elapsedSec += simDt;
     }
 
-    // Smooth visual speed boost at higher multipliers without glitchy teleporting
     const motionScale = this.speed <= 1 ? 1 : 1 + Math.log10(this.speed) * 0.45;
 
-    // Update foods
     updateFoods(this, simDt, tickCount);
 
-    // Update creature biology (hunger, starvation, growth)
-    // Copy array because predation can remove prey during the motion loop
     for (const c of [...this.creatures]) {
       updateCreatureBiology(c, simDt, this);
     }
 
-    // Update creature movement, foraging, desperation predation & fleeing
     for (const c of [...this.creatures]) {
-      if (!this.creatures.includes(c)) continue; // Already eaten this tick
+      if (!this.creatures.includes(c)) continue;
       updateCreatureMotionAndAI(c, motionScale, tickCount, this);
     }
 
-    // Ambient bubbles
     if (Math.random() < Math.min(0.18, 0.06 + this.cols / 1400)) {
       this.spawnBubble(2 + Math.floor(Math.random() * (this.cols - 4)), this.rows - 2);
     }
@@ -231,11 +295,6 @@ export class Tank {
     const capped = Math.min(Math.max(0, elapsedRealSec), CONFIG.MAX_OFFLINE_CATCHUP_SEC);
     if (capped < 30) return null;
 
-    const startAlive = this.creatures.filter((c) => c.alive).length;
-    const startStages = new Map(this.creatures.map((c) => [c.id, c.stage]));
-    let eatenCount = 0;
-    let starvedCount = 0;
-
     let remaining = capped;
     const step = CONFIG.OFFLINE_STEP_SEC;
 
@@ -248,7 +307,6 @@ export class Tank {
 
       this.elapsedSec += dt;
 
-      // Consume any leftover foods first
       for (const c of aliveList) {
         const sp = SPECIES[c.speciesId];
         const st = getStageDef(c);
@@ -261,7 +319,6 @@ export class Tank {
         }
       }
 
-      // Expire old foods
       for (let i = this.foods.length - 1; i >= 0; i--) {
         this.foods[i].ageSec += dt;
         if (this.foods[i].ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
@@ -269,14 +326,10 @@ export class Tank {
         }
       }
 
-      // Biology update (hunger + growth)
       for (const c of [...this.creatures]) {
-        const wasAlive = c.alive;
         updateCreatureBiology(c, dt, this);
-        if (wasAlive && !c.alive) starvedCount++;
       }
 
-      // Desperation predation while away (only if starving hard & no preferred food)
       for (const hunter of [...this.creatures]) {
         if (!hunter.alive || !this.creatures.includes(hunter)) continue;
         const sp = SPECIES[hunter.speciesId];
@@ -294,41 +347,18 @@ export class Tank {
           );
           if (prey && Math.random() < 0.08) {
             const preyTier = getSizeTier(prey);
-            const preySp = SPECIES[prey.speciesId];
             hunter.hunger = Math.min(st.maxHunger, hunter.hunger + preyTier * 5.5 + 4.5);
             hunter.eatenCount += 1;
-            eatenCount++;
-            this.logEvent(
-              `While away: ${hunter.name} (${sp.name}) ate ${prey.name} (${preySp.name}) out of starvation.`,
-              'danger',
-            );
             this.removeCreatureById(prey.id);
           }
         }
       }
     }
 
-    let grewCount = 0;
-    for (const c of this.creatures) {
-      const prev = startStages.get(c.id);
-      if (prev !== undefined && c.stage > prev) grewCount++;
-    }
-
-    const hours = (capped / 3600).toFixed(1);
-    const parts = [`Away ${hours}h`];
-    if (grewCount > 0) parts.push(`${grewCount} grew`);
-    if (eatenCount > 0) parts.push(`${eatenCount} eaten`);
-    if (starvedCount > 0) parts.push(`${starvedCount} starved`);
-    if (grewCount === 0 && eatenCount === 0 && starvedCount === 0 && startAlive > 0) {
-      parts.push('everyone survived');
-    }
-    const summary = parts.join(' · ');
-    this.logEvent(summary, eatenCount > 0 || starvedCount > 0 ? 'warn' : 'info');
-    return summary;
+    return true;
   }
 
   hitTestCreature(gx, gy) {
-    // Check from front to back (smaller creatures first if overlapping so they're clickable)
     const sorted = [...this.creatures].sort((a, b) => getSizeTier(a) - getSizeTier(b));
     for (const c of sorted) {
       const st = getStageDef(c);
@@ -343,11 +373,11 @@ export class Tank {
 
   toJSON() {
     return {
-      version: 1,
+      version: 2,
       savedAt: Date.now(),
       elapsedSec: +this.elapsedSec.toFixed(1),
       speed: this.speed,
-      dayNightMode: this.dayNightMode,
+      cycleOffsetHours: +this.cycleOffsetHours.toFixed(4),
       selectedCreatureId: this.selectedCreatureId,
       creatures: this.creatures.map((c) => ({
         id: c.id,
@@ -372,7 +402,6 @@ export class Tank {
         dir: f.dir,
         ageSec: +f.ageSec.toFixed(1),
       })),
-      events: this.events.slice(0, 12),
     };
   }
 
@@ -382,7 +411,7 @@ export class Tank {
     }
     this.elapsedSec = Number.isFinite(data.elapsedSec) ? Math.max(0, data.elapsedSec) : 0;
     this.speed = CONFIG.SPEEDS.includes(data.speed) ? data.speed : CONFIG.DEFAULT_SPEED;
-    this.dayNightMode = ['auto', 'day', 'night'].includes(data.dayNightMode) ? data.dayNightMode : 'auto';
+    this.cycleOffsetHours = Number.isFinite(data.cycleOffsetHours) ? data.cycleOffsetHours : 0;
     this.selectedCreatureId = data.selectedCreatureId || null;
 
     this.creatures = data.creatures
@@ -422,8 +451,6 @@ export class Tank {
             return f;
           })
       : [];
-
-    this.events = Array.isArray(data.events) ? data.events.slice(0, CONFIG.MAX_EVENTS) : [];
 
     if (Number.isFinite(data.savedAt)) {
       const offlineSec = (Date.now() - data.savedAt) / 1000;

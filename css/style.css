@@ -19,7 +19,6 @@
   --sand-color: #5b7178;
   --rock-color: #4a626b;
   --weed-color: #38a169;
-  --water-ray: rgba(103, 232, 249, 0.04);
 }
 
 body[data-theme="day"] {
@@ -109,6 +108,41 @@ html, body {
   overflow: hidden;
 }
 
+/* Fullscreen Maximized Tank Mode */
+.app-shell.fullscreen-tank .top-bar,
+.app-shell.fullscreen-tank .side-panel,
+.app-shell.fullscreen-tank .bottom-deck {
+  display: none;
+}
+
+.app-shell.fullscreen-tank .main-area {
+  padding: 0;
+}
+
+.app-shell.fullscreen-tank .tank-stage {
+  border: none;
+  border-radius: 0;
+}
+
+.exit-fullscreen-btn {
+  display: none;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 30;
+  opacity: 0.7;
+  background: rgba(7, 21, 28, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.exit-fullscreen-btn:hover {
+  opacity: 1;
+}
+
+.app-shell.fullscreen-tank .exit-fullscreen-btn {
+  display: inline-flex;
+}
+
 /* Top Bar */
 .top-bar {
   display: flex;
@@ -138,12 +172,6 @@ html, body {
   font-weight: 700;
   color: var(--accent-strong);
   letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.hud-summary {
-  font-size: 11px;
-  color: var(--text-muted);
   white-space: nowrap;
 }
 
@@ -182,6 +210,10 @@ html, body {
   color: var(--accent-strong);
 }
 
+.btn:active {
+  transform: translateY(0.5px);
+}
+
 .btn.active {
   background: rgba(79, 209, 197, 0.18);
   border-color: var(--accent);
@@ -206,19 +238,9 @@ html, body {
   background: rgba(245, 101, 101, 0.22);
 }
 
-.btn-icon {
-  padding: 2px 6px;
-  font-size: 12px;
-}
-
 .btn-xs {
   padding: 2px 6px;
   font-size: 10.5px;
-}
-
-.file-label {
-  display: inline-flex;
-  align-items: center;
 }
 
 /* Main Area */
@@ -256,32 +278,15 @@ html, body {
   line-height: 1.14;
   letter-spacing: 0;
   color: var(--bubble-color);
-  cursor: crosshair;
+  cursor: pointer;
   touch-action: manipulation;
   white-space: pre;
   overflow: hidden;
 }
 
-.tank.inspect-mode {
-  cursor: pointer;
-}
-
-.tank-hint {
-  position: absolute;
-  bottom: 6px;
-  right: 10px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-  opacity: 0.72;
-  pointer-events: none;
-  background: rgba(5, 13, 18, 0.55);
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-/* Side Panel (Roster + Inspector) */
+/* Side Panel (Roster + Inspector — always open) */
 .side-panel {
-  width: 270px;
+  width: 265px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -292,10 +297,6 @@ html, body {
   border-radius: 8px;
   overflow: hidden;
   transition: background-color 1.4s ease, border-color 1.4s ease;
-}
-
-.side-panel.collapsed {
-  display: none;
 }
 
 .panel-header {
@@ -322,7 +323,7 @@ html, body {
 }
 
 .inspector-card.empty {
-  min-height: 64px;
+  min-height: 60px;
   justify-content: center;
 }
 
@@ -460,7 +461,6 @@ html, body {
 .bottom-deck {
   display: flex;
   flex-direction: column;
-  gap: 5px;
   padding: 6px 10px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
@@ -490,31 +490,6 @@ html, body {
   color: var(--text-muted);
 }
 
-.event-log {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-height: 30px;
-  max-height: 44px;
-  overflow: hidden;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--text-muted);
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  padding-top: 3px;
-}
-
-.event-entry {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.event-entry.warn { color: var(--warn); }
-.event-entry.danger { color: #fc8181; }
-.event-entry.good { color: #68d391; }
-.event-entry.info { color: var(--accent); }
-
 /* ASCII Tank Color Classes */
 .j { color: #e879f9; font-weight: 700; text-shadow: var(--bio-shadow); } /* Jellyfish bell */
 .t { color: #a78bfa; }                                                    /* Jellyfish tentacles */
@@ -539,7 +514,6 @@ html, body {
 .ht { color: #fc8181; font-weight: 700; text-shadow: 0 0 6px #fc8181; }   /* Hunting alert */
 .flx { color: #fbd38d; font-weight: 700; }                                /* Fleeing cue */
 .sel { color: #ffffff; font-weight: 700; }                                /* Selected reticle */
-.hd { color: #e2e8f0; font-weight: 700; }                                 /* Tank HUD text */
 
 /* Mobile & Compact Viewports */
 @media (max-width: 780px) {
@@ -552,45 +526,39 @@ html, body {
     font-size: 12px;
   }
 
-  .hud-summary {
-    font-size: 10.5px;
-  }
-
   .btn {
     padding: 4px 6px;
     font-size: 10.5px;
   }
 
   .main-area {
+    flex-direction: column;
     padding: 4px;
+    gap: 4px;
+  }
+
+  .tank-stage {
+    flex: 1 1 65%;
   }
 
   .side-panel {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    bottom: 4px;
-    width: min(290px, calc(100% - 8px));
-    z-index: 20;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    width: 100%;
+    flex: 0 1 32%;
+    min-height: 120px;
+    max-height: 220px;
+    padding: 7px 8px;
+    gap: 5px;
+  }
+
+  .inspector-card.empty {
+    display: none;
   }
 
   .bottom-deck {
     padding: 5px 8px;
-    gap: 4px;
   }
 
   .deck-label {
     display: none;
-  }
-
-  .tank-hint {
-    display: none;
-  }
-
-  .event-log {
-    max-height: 30px;
-    min-height: 16px;
-    font-size: 10px;
   }
 }

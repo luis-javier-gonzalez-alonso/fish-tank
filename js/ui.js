@@ -2,7 +2,7 @@ import { CONFIG, STAGE_NAMES } from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_TYPES } from './foods.js';
 import { getStageDef } from './creature.js';
-import { exportTankToFile, importTankFromFile, saveTank } from './storage.js';
+import { saveTank } from './storage.js';
 
 function formatDuration(sec) {
   if (!Number.isFinite(sec)) return 'Max';
@@ -27,27 +27,22 @@ export class TankUI {
   constructor(tank, renderer) {
     this.tank = tank;
     this.renderer = renderer;
-    this.activeTool = 'flakes';
     this.lastActiveSpeed = CONFIG.DEFAULT_SPEED;
+    this.isMaximized = false;
 
     // DOM elements
+    this.appShellEl = document.getElementById('app-shell');
     this.stageEl = document.getElementById('tank-stage');
     this.tankEl = document.getElementById('tank');
-    this.hudSummaryEl = document.getElementById('hud-summary');
-    this.sidePanelEl = document.getElementById('side-panel');
     this.inspectorEl = document.getElementById('inspector-card');
     this.rosterListEl = document.getElementById('roster-list');
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
-    this.eventLogEl = document.getElementById('event-log');
     this.cycleBtn = document.getElementById('btn-cycle');
-    this.rosterBtn = document.getElementById('btn-roster');
-    this.closePanelBtn = document.getElementById('btn-close-panel');
-    this.exportBtn = document.getElementById('btn-export');
-    this.importInput = document.getElementById('input-import');
-    this.resetBtn = document.getElementById('btn-reset');
+    this.fullscreenBtn = document.getElementById('btn-fullscreen');
+    this.exitFullscreenBtn = document.getElementById('btn-exit-fullscreen');
     this.speedBtns = [...document.querySelectorAll('.speed-btn')];
-    this.toolBtns = [...document.querySelectorAll('.tool-btn')];
+    this.feedBtns = [...document.querySelectorAll('.feed-btn')];
     this.addBtns = [...document.querySelectorAll('.add-btn')];
 
     this.charMetrics = this.measureFontMetrics();
@@ -86,7 +81,6 @@ export class TankUI {
 
     let fontSize = CONFIG.BASE_FONT_SIZE;
 
-    // On narrow/mobile screens, scale font down smoothly so MIN_COLS fits without cramping
     const neededW = CONFIG.MIN_COLS * (fontSize * charRatio);
     if (neededW > availW) {
       fontSize = Math.max(CONFIG.MIN_FONT_SIZE, availW / (CONFIG.MIN_COLS * charRatio));
@@ -125,14 +119,6 @@ export class TankUI {
     return { gx, gy };
   }
 
-  setTool(tool) {
-    this.activeTool = tool;
-    this.toolBtns.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tool === tool);
-    });
-    this.tankEl.classList.toggle('inspect-mode', tool === 'inspect');
-  }
-
   setSpeed(speed) {
     if (speed > 0) this.lastActiveSpeed = speed;
     this.tank.speed = speed;
@@ -142,13 +128,16 @@ export class TankUI {
     saveTank(this.tank);
   }
 
-  cycleDayNight() {
-    const order = ['auto', 'day', 'night'];
-    const next = order[(order.indexOf(this.tank.dayNightMode) + 1) % order.length];
-    this.tank.dayNightMode = next;
+  advanceCycle() {
+    this.tank.advanceToNextCycle();
     this.applyTheme();
-    this.syncControls();
+    this.updateCycleButton();
     saveTank(this.tank);
+  }
+
+  updateCycleButton() {
+    const next = this.tank.getNextCycleTarget();
+    this.cycleBtn.textContent = `Go to ${next.label}`;
   }
 
   applyTheme() {
@@ -156,58 +145,39 @@ export class TankUI {
     document.body.dataset.theme = resolved;
   }
 
-  toggleRoster(forceOpen) {
-    const isCollapsed = this.sidePanelEl.classList.contains('collapsed');
-    const shouldOpen = forceOpen !== undefined ? forceOpen : isCollapsed;
-    this.sidePanelEl.classList.toggle('collapsed', !shouldOpen);
-    this.rosterBtn.classList.toggle('active', shouldOpen);
-    // Re-fit tank grid after panel opens/closes on desktop
+  setFullscreen(enable) {
+    this.isMaximized = enable;
+    this.appShellEl.classList.toggle('fullscreen-tank', enable);
+    this.fullscreenBtn.classList.toggle('active', enable);
+
+    // Sync with native Fullscreen API when available, falling back gracefully
+    try {
+      if (enable && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if (!enable && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch (err) {
+      // Viewport-maximized mode still works without native fullscreen
+    }
+
     requestAnimationFrame(() => this.fitTankToViewport());
   }
 
   syncControls() {
-    this.setTool(this.activeTool);
     this.speedBtns.forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.speed) === this.tank.speed);
     });
-    const modeLabel =
-      this.tank.dayNightMode === 'auto'
-        ? 'Auto'
-        : this.tank.dayNightMode === 'day'
-          ? 'Day'
-          : 'Night';
-    this.cycleBtn.textContent = `Cycle: ${modeLabel}`;
+    this.updateCycleButton();
   }
 
   bindEvents() {
-    // Tank left-click / tap
+    // Clicking inside tank inspects/selects creature directly
     this.tankEl.addEventListener('pointerdown', (e) => {
-      if (e.button === 2) return; // Handled by contextmenu
-      const { gx, gy } = this.pointerToGrid(e);
-
-      if (this.activeTool === 'inspect') {
-        const hit = this.tank.hitTestCreature(gx, gy);
-        this.tank.selectedCreatureId = hit ? hit.id : null;
-        if (hit) this.toggleRoster(true);
-        this.renderPanels();
-        return;
-      }
-
-      if (FOOD_TYPES[this.activeTool]) {
-        this.tank.dropFood(this.activeTool, gx, gy);
-      }
-    });
-
-    // Right-click anywhere in tank to inspect creature under cursor
-    this.tankEl.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
       const { gx, gy } = this.pointerToGrid(e);
       const hit = this.tank.hitTestCreature(gx, gy);
-      if (hit) {
-        this.tank.selectedCreatureId = hit.id;
-        this.toggleRoster(true);
-        this.renderPanels();
-      }
+      this.tank.selectedCreatureId = hit ? hit.id : null;
+      this.renderPanels();
     });
 
     // Speed buttons
@@ -217,10 +187,10 @@ export class TankUI {
       });
     });
 
-    // Tool buttons
-    this.toolBtns.forEach((btn) => {
+    // Instant smart food drop buttons
+    this.feedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.setTool(btn.dataset.tool);
+        this.tank.addSmartFood(btn.dataset.food);
       });
     });
 
@@ -236,46 +206,26 @@ export class TankUI {
       });
     });
 
-    // Day/Night cycle
-    this.cycleBtn.addEventListener('click', () => this.cycleDayNight());
+    // Ongoing Day/Night cycle shift
+    this.cycleBtn.addEventListener('click', () => this.advanceCycle());
 
-    // Roster panel toggle
-    this.rosterBtn.addEventListener('click', () => this.toggleRoster());
-    this.closePanelBtn.addEventListener('click', () => this.toggleRoster(false));
+    // Fullscreen toggle
+    this.fullscreenBtn.addEventListener('click', () => this.setFullscreen(!this.isMaximized));
+    this.exitFullscreenBtn.addEventListener('click', () => this.setFullscreen(false));
+
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && this.isMaximized) {
+        this.isMaximized = false;
+        this.appShellEl.classList.remove('fullscreen-tank');
+        this.fullscreenBtn.classList.remove('active');
+        requestAnimationFrame(() => this.fitTankToViewport());
+      }
+    });
 
     // Clear dead
     this.clearDeadBtn.addEventListener('click', () => {
       this.tank.clearDeadCreatures();
       saveTank(this.tank);
-      this.renderPanels();
-    });
-
-    // Export / Import / Reset
-    this.exportBtn.addEventListener('click', () => exportTankToFile(this.tank));
-
-    this.importInput.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        await importTankFromFile(file, this.tank);
-        this.tank.logEvent('Imported tank state successfully.', 'good');
-        this.syncControls();
-        this.applyTheme();
-        this.renderPanels();
-      } catch (err) {
-        this.tank.logEvent(`Import failed: ${err.message}`, 'danger');
-      } finally {
-        e.target.value = '';
-      }
-    });
-
-    this.resetBtn.addEventListener('click', () => {
-      if (!confirm('Reset the tank to the starter ecosystem? Current creatures will be replaced.')) {
-        return;
-      }
-      this.tank.initStarterEcosystem();
-      saveTank(this.tank);
-      this.syncControls();
       this.renderPanels();
     });
 
@@ -301,13 +251,13 @@ export class TankUI {
     window.addEventListener('keydown', (e) => {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       const key = e.key.toLowerCase();
-      if (key === '1') this.setTool('flakes');
-      else if (key === '2') this.setTool('pellets');
-      else if (key === '3') this.setTool('minnows');
-      else if (key === '4') this.setTool('algae');
-      else if (key === 'i') this.setTool('inspect');
-      else if (key === 'd') this.cycleDayNight();
-      else if (key === 'r') this.toggleRoster();
+      if (key === '1') this.tank.addSmartFood('flakes');
+      else if (key === '2') this.tank.addSmartFood('pellets');
+      else if (key === '3') this.tank.addSmartFood('minnows');
+      else if (key === '4') this.tank.addSmartFood('algae');
+      else if (key === 'd') this.advanceCycle();
+      else if (key === 'f') this.setFullscreen(!this.isMaximized);
+      else if (e.key === 'Escape' && this.isMaximized) this.setFullscreen(false);
       else if (e.code === 'Space') {
         e.preventDefault();
         this.setSpeed(this.tank.speed === 0 ? this.lastActiveSpeed || 1 : 0);
@@ -317,40 +267,24 @@ export class TankUI {
 
   renderPanels() {
     this.applyTheme();
+    this.updateCycleButton();
 
-    const days = Math.floor(this.tank.elapsedSec / 86400);
     const alive = this.tank.creatures.filter((c) => c.alive);
     const dead = this.tank.creatures.filter((c) => !c.alive);
     const hungry = alive.filter((c) => c.hunger / getStageDef(c).maxHunger <= 0.3);
     const hunting = alive.filter((c) => c.state === 'hunting');
 
-    // Top bar summary & browser tab title
-    const speedTag = this.tank.speed === 0 ? 'PAUSED' : `${this.tank.speed}×`;
-    this.hudSummaryEl.textContent = `Day ${days} · ${alive.length} alive · ${this.tank.cols}×${this.tank.rows} · ${speedTag}`;
-
     if (alive.length === 0) {
-      document.title = `☠ D:${days} · 0 alive — ASCII Fish Tank`;
-    } else if (hunting.length > 0) {
-      document.title = `⚠ D:${days} · ${hunting.length} hunting · ${alive.length} alive`;
-    } else if (hungry.length > 0) {
-      document.title = `⚠ D:${days} · ${hungry.length} hungry · ${alive.length} alive`;
+      document.title = '☠ ASCII Fish Tank';
+    } else if (hunting.length > 0 || hungry.length > 0) {
+      document.title = '⚠ ASCII Fish Tank';
     } else {
-      document.title = `🪼 D:${days} · ${alive.length} alive — ASCII Fish Tank`;
+      document.title = '🪼 ASCII Fish Tank';
     }
 
-    // Event ticker (latest 3 entries)
-    const recent = this.tank.events.slice(0, 3);
-    this.eventLogEl.innerHTML = recent
-      .map(
-        (ev) =>
-          `<div class="event-entry ${escapeHtml(ev.level)}">[Day ${ev.day}] ${escapeHtml(ev.text)}</div>`,
-      )
-      .join('');
+    if (this.isMaximized) return;
 
-    // Only rebuild roster/inspector DOM if side panel is visible
-    if (this.sidePanelEl.classList.contains('collapsed')) return;
-
-    this.rosterCountEl.textContent = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES} creatures`;
+    this.rosterCountEl.textContent = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES}`;
     this.clearDeadBtn.hidden = dead.length === 0;
 
     // Inspector Card
@@ -358,7 +292,7 @@ export class TankUI {
     if (!selected) {
       this.inspectorEl.classList.add('empty');
       this.inspectorEl.innerHTML =
-        '<p class="muted">Select a creature in the tank or roster to inspect its stats.</p>';
+        '<p class="muted">Click a creature in the tank or roster to inspect its stats.</p>';
     } else {
       this.inspectorEl.classList.remove('empty');
       const sp = SPECIES[selected.speciesId];

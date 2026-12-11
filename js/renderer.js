@@ -124,27 +124,12 @@ export class AsciiRenderer {
       }
     };
 
-    // 1. Row 0: Surface waves & compact in-tank HUD
+    // 1. Row 0: Clean animated water surface waves
     const waveChars = theme === 'day' ? '~-~ ' : theme === 'twilight' ? '~ ~ ' : '~ . ';
     const waveShift = Math.floor(tickCount / 5);
     for (let i = 0; i < C; i++) {
       G[0][i] = waveChars[(i + waveShift) % waveChars.length];
       Z[0][i] = 'wv';
-    }
-
-    const days = Math.floor(tank.elapsedSec / 86400);
-    const aliveCount = tank.creatures.filter((c) => c.alive).length;
-    const hungryCount = tank.creatures.filter((c) => {
-      if (!c.alive) return false;
-      const st = getStageDef(c);
-      return c.hunger / st.maxHunger <= 0.3;
-    }).length;
-    const phaseIcon = theme === 'day' ? 'DAY' : theme === 'twilight' ? 'DUSK' : 'NIGHT';
-    const leftHud = ` DAY:${days}  ALIVE:${aliveCount} `;
-    const rightHud = hungryCount > 0 ? ` ${phaseIcon} !${hungryCount} HUNGRY ` : ` ${phaseIcon} `;
-    put(2, 0, leftHud, 'hd', true);
-    if (C > leftHud.length + rightHud.length + 6) {
-      put(C - rightHud.length - 2, 0, rightHud, hungryCount > 0 ? 'ht' : 'hd', true);
     }
 
     // 2. Subtle night bioluminescent dust or day light specks

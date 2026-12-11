@@ -7,12 +7,11 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body data-theme="night">
-  <div class="app-shell">
+  <div id="app-shell" class="app-shell">
     <header class="top-bar">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">🪼</span>
         <span class="brand-title">ASCII Fish Tank</span>
-        <span id="hud-summary" class="hud-summary">Day 0 · 0 alive</span>
       </div>
 
       <div class="top-controls">
@@ -24,35 +23,29 @@
           <button type="button" class="btn speed-btn" data-speed="300" title="300x speed">300×</button>
         </div>
 
-        <button type="button" id="btn-cycle" class="btn" title="Toggle Day/Night cycle (D)">Cycle: Auto</button>
-        <button type="button" id="btn-roster" class="btn" title="Toggle Roster & Inspector (R)">Roster</button>
-        <button type="button" id="btn-export" class="btn btn-subtle" title="Export tank state as JSON">Export</button>
-        <label class="btn btn-subtle file-label" title="Import tank state from JSON">
-          Import
-          <input type="file" id="input-import" accept="application/json" hidden>
-        </label>
-        <button type="button" id="btn-reset" class="btn btn-danger" title="Reset tank to starter ecosystem">Reset</button>
+        <button type="button" id="btn-cycle" class="btn" title="Shift ongoing cycle to next phase (D)">Go to Night</button>
+        <button type="button" id="btn-fullscreen" class="btn" title="Maximize fish tank (F)">Fullscreen</button>
       </div>
     </header>
 
     <main class="main-area">
       <div id="tank-stage" class="tank-stage">
         <pre id="tank" class="tank" role="img" aria-label="Interactive ASCII fish tank"></pre>
-        <div id="tank-hint" class="tank-hint">Click tank to drop food · Right-click a creature to inspect</div>
+        <button type="button" id="btn-exit-fullscreen" class="btn exit-fullscreen-btn" title="Exit Fullscreen (Esc / F)">Exit Fullscreen</button>
       </div>
 
-      <aside id="side-panel" class="side-panel collapsed" aria-label="Tank Roster and Inspector">
+      <aside id="side-panel" class="side-panel" aria-label="Tank Roster and Inspector">
         <div class="panel-header">
           <h2>Tank Roster</h2>
-          <button type="button" id="btn-close-panel" class="btn btn-icon" aria-label="Close roster">✕</button>
+          <span id="roster-count" class="muted">0 / 24</span>
         </div>
 
         <div id="inspector-card" class="inspector-card empty">
-          <p class="muted">Select a creature in the tank or roster to inspect its stats.</p>
+          <p class="muted">Click a creature in the tank or roster to inspect its stats.</p>
         </div>
 
         <div class="roster-header">
-          <span id="roster-count" class="muted">0 / 24 creatures</span>
+          <span class="muted">Creatures</span>
           <button type="button" id="btn-clear-dead" class="btn btn-subtle btn-xs" hidden>Clear dead</button>
         </div>
         <ul id="roster-list" class="roster-list"></ul>
@@ -62,13 +55,12 @@
     <footer class="bottom-deck">
       <div class="deck-row">
         <div class="deck-group">
-          <span class="deck-label">Feed / Tool</span>
-          <div class="btn-group" role="group" aria-label="Food type selector">
-            <button type="button" class="btn tool-btn active" data-tool="flakes" title="Flakes (1) — Guppies, Goldfish">[1] Flakes</button>
-            <button type="button" class="btn tool-btn" data-tool="pellets" title="Meat Pellets (2) — Sharks, Jellyfish, Goldfish">[2] Pellets</button>
-            <button type="button" class="btn tool-btn" data-tool="minnows" title="Live Minnows (3) — Jellyfish, Sharks, large Goldfish">[3] Minnows</button>
-            <button type="button" class="btn tool-btn" data-tool="algae" title="Algae Wafers (4) — Catfish, Goldfish">[4] Algae</button>
-            <button type="button" class="btn tool-btn" data-tool="inspect" title="Inspect creature on click (I)">[I] Inspect</button>
+          <span class="deck-label">Feed</span>
+          <div class="btn-group" role="group" aria-label="Drop food">
+            <button type="button" class="btn feed-btn" data-food="flakes" title="Drop Flakes (1) — Guppies, Goldfish">+ Flakes</button>
+            <button type="button" class="btn feed-btn" data-food="pellets" title="Drop Meat Pellets (2) — Sharks, Jellyfish, Goldfish">+ Pellets</button>
+            <button type="button" class="btn feed-btn" data-food="minnows" title="Release Live Minnows (3) — Jellyfish, Sharks">+ Minnows</button>
+            <button type="button" class="btn feed-btn" data-food="algae" title="Drop Algae Wafers (4) — Catfish, Goldfish">+ Algae</button>
           </div>
         </div>
 
@@ -83,8 +75,6 @@
           </div>
         </div>
       </div>
-
-      <div id="event-log" class="event-log" aria-live="polite"></div>
     </footer>
   </div>
 
