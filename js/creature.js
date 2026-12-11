@@ -165,8 +165,10 @@ export function updateCreatureBiology(c, dt, tank) {
         }
         // Natural nutrient cycle: occasionally fertilizes a small algae patch on the floor
         if (tank.isFeatureEnabled('algaeReproduction') && Math.random() < 0.45) {
+          const maxAlgae = tank.maxAlgae ?? CONFIG.MAX_ALGAE;
+          const maxFoods = tank.maxFoods ?? CONFIG.MAX_FOODS;
           const algaeCount = tank.foods.filter((f) => f.type === 'algae').length;
-          if (algaeCount < CONFIG.MAX_ALGAE && tank.foods.length < CONFIG.MAX_FOODS) {
+          if (algaeCount < maxAlgae && tank.foods.length < maxFoods) {
             tank.dropFood('algae', c.x, tank.rows - 2.1, { settled: true });
           }
         }
@@ -236,33 +238,35 @@ export function updateCreatureBiology(c, dt, tank) {
   }
 }
 
-function isReadyToBreed(c, speciesAliveCount) {
+function isReadyToBreed(c, speciesAliveCount, popScale = 1) {
   if (!c.alive || c.stage < 1 || c.breedCooldownSec > 0) return false;
   const sp = SPECIES[c.speciesId];
   const st = getStageDef(c);
   const minRatio = sp.breed?.minHungerRatio ?? 0.62;
-  const maxPop = sp.breed?.maxNaturalPop ?? 8;
+  const maxPop = Math.round((sp.breed?.maxNaturalPop ?? 8) * popScale);
   if (speciesAliveCount >= maxPop) return false;
   return c.hunger / st.maxHunger >= minRatio;
 }
 
 function findCourtshipMate(c, tank) {
   if (!tank.isFeatureEnabled('naturalBreeding')) return null;
-  if (tank.creatures.length >= CONFIG.MAX_CREATURES) return null;
+  const maxCreatures = tank.maxCreatures ?? CONFIG.MAX_CREATURES;
+  if (tank.creatures.length >= maxCreatures) return null;
 
+  const popScale = tank.popCapScale ?? 1;
   let sameCount = 0;
   for (let i = 0; i < tank.creatures.length; i++) {
     const o = tank.creatures[i];
     if (o.alive && o.speciesId === c.speciesId) sameCount++;
   }
-  if (!isReadyToBreed(c, sameCount)) return null;
+  if (!isReadyToBreed(c, sameCount, popScale)) return null;
 
   let bestMate = null;
   let bestDist = CONFIG.COURTSHIP_RADIUS;
   for (let i = 0; i < tank.creatures.length; i++) {
     const o = tank.creatures[i];
     if (o.id === c.id || o.speciesId !== c.speciesId) continue;
-    if (!isReadyToBreed(o, sameCount)) continue;
+    if (!isReadyToBreed(o, sameCount, popScale)) continue;
     const d = Math.hypot(o.x - c.x, o.y - c.y);
     if (d > 5 && d < bestDist) {
       bestDist = d;
@@ -274,7 +278,8 @@ function findCourtshipMate(c, tank) {
 
 export function updateNaturalBreeding(tank, dt, coarseMode = false) {
   if (!tank.isFeatureEnabled('naturalBreeding')) return;
-  if (tank.creatures.length >= CONFIG.MAX_CREATURES || dt <= 0) return;
+  const maxCreatures = tank.maxCreatures ?? CONFIG.MAX_CREATURES;
+  if (tank.creatures.length >= maxCreatures || dt <= 0) return;
 
   const speciesCounts = new Map();
   for (const c of tank.creatures) {
@@ -282,17 +287,18 @@ export function updateNaturalBreeding(tank, dt, coarseMode = false) {
     speciesCounts.set(c.speciesId, (speciesCounts.get(c.speciesId) || 0) + 1);
   }
 
+  const popScale = tank.popCapScale ?? 1;
   const eligible = tank.creatures.filter((c) =>
-    isReadyToBreed(c, speciesCounts.get(c.speciesId) || 0),
+    isReadyToBreed(c, speciesCounts.get(c.speciesId) || 0, popScale),
   );
 
   for (let i = 0; i < eligible.length; i++) {
-    if (tank.creatures.length >= CONFIG.MAX_CREATURES) break;
+    if (tank.creatures.length >= maxCreatures) break;
     const a = eligible[i];
     if (a.breedCooldownSec > 0) continue;
 
     const sp = SPECIES[a.speciesId];
-    const maxPop = sp.breed?.maxNaturalPop ?? 8;
+    const maxPop = Math.round((sp.breed?.maxNaturalPop ?? 8) * popScale);
     const currentPop = speciesCounts.get(a.speciesId) || 0;
     if (currentPop >= maxPop) continue;
 
@@ -311,7 +317,7 @@ export function updateNaturalBreeding(tank, dt, coarseMode = false) {
         const maxClutch = sp.breed?.offspringMax ?? minClutch;
         const desiredCount = minClutch + Math.floor(Math.random() * (maxClutch - minClutch + 1));
         const roomSpecies = maxPop - (speciesCounts.get(a.speciesId) || 0);
-        const roomTank = CONFIG.MAX_CREATURES - tank.creatures.length;
+        const roomTank = maxCreatures - tank.creatures.length;
         const spawnCount = Math.max(0, Math.min(desiredCount, roomSpecies, roomTank));
 
         const mx = (a.x + b.x) * 0.5;

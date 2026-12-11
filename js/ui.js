@@ -1,8 +1,8 @@
-import { CONFIG, FEATURE_META, STAGE_NAMES } from './config.js';
+import { CONFIG, FEATURE_META, PERSONAL_FEATURE_KEYS, STAGE_NAMES } from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_ORDER, FOOD_TYPES } from './foods.js';
 import { getStageDef } from './creature.js';
-import { saveTank } from './storage.js';
+import { savePersonalFeatures, saveTank } from './storage.js';
 
 function formatDuration(sec) {
   if (!Number.isFinite(sec)) return 'Max';
@@ -24,9 +24,12 @@ function escapeHtml(str) {
 }
 
 export class TankUI {
-  constructor(tank, onDirty = () => {}) {
-    this.tank = tank;
-    this.onDirty = onDirty;
+  constructor(initialTank, callbacks = {}) {
+    this.tank = initialTank;
+    this.mode = initialTank.isWorld ? 'world' : 'local';
+    this.onDirty = callbacks.onDirty || (() => {});
+    this.onSwitchMode = callbacks.onSwitchMode || (() => {});
+    this.onGoHome = callbacks.onGoHome || (() => {});
     this.lastActiveSpeed = CONFIG.DEFAULT_SPEED;
     this.isMaximized = false;
     this.popupTimer = null;
@@ -48,6 +51,7 @@ export class TankUI {
     this.fullscreenFeedBarEl = document.getElementById('fullscreen-feed-bar');
     this.tankDaysEl = document.getElementById('tank-days');
     this.resetTankBtn = document.getElementById('btn-reset-tank');
+    this.rosterTitleEl = document.getElementById('roster-title');
     this.rosterListEl = document.getElementById('roster-list');
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
@@ -55,6 +59,13 @@ export class TankUI {
     this.configBtn = document.getElementById('btn-config');
     this.fullscreenBtn = document.getElementById('btn-fullscreen');
     this.exitFullscreenBtn = document.getElementById('btn-exit-fullscreen');
+    this.brandHomeEl = document.getElementById('brand-home');
+    this.modeLocalBtn = document.getElementById('btn-mode-local');
+    this.modeWorldBtn = document.getElementById('btn-mode-world');
+    this.worldBadgeEl = document.getElementById('world-badge');
+    this.worldNoticeEl = document.getElementById('world-notice');
+    this.feedDeckLabelEl = document.getElementById('feed-deck-label');
+    this.addDeckLabelEl = document.getElementById('add-deck-label');
     this.configModalEl = document.getElementById('config-modal');
     this.configGroupsEl = document.getElementById('config-groups');
     this.configCloseBtn = document.getElementById('btn-config-close');
@@ -72,6 +83,32 @@ export class TankUI {
     this.applyTheme();
   }
 
+  setActiveTank(tank, mode) {
+    this.tank = tank;
+    this.mode = mode;
+    this.renamingId = null;
+    this.hideFullscreenPopup({ clearSelection: false });
+    this.appShellEl.dataset.mode = mode;
+    this.modeLocalBtn.classList.toggle('active', mode === 'local');
+    this.modeWorldBtn.classList.toggle('active', mode === 'world');
+    this.rosterTitleEl.textContent = mode === 'world' ? 'World Roster' : 'Tank Roster';
+
+    this.lastInspectorHtml = null;
+    this.lastRosterHtml = null;
+    this.lastFullscreenFeedSig = null;
+    this.lastPopupHtml = null;
+
+    this.fitTankToViewport();
+    this.syncControls();
+    this.applyTheme();
+    this.renderPanels();
+    this.onDirty();
+  }
+
+  isWorldMode() {
+    return this.mode === 'world';
+  }
+
   measureFontMetrics() {
     const probe = document.createElement('span');
     probe.textContent = '0000000000';
@@ -81,9 +118,9 @@ export class TankUI {
     probe.style.fontFamily = 'inherit';
     probe.style.fontSize = '20px';
     probe.style.lineHeight = '1.14';
-    this.stageEl.appendChild(probe);
+    document.body.appendChild(probe);
     const rect = probe.getBoundingClientRect();
-    this.stageEl.removeChild(probe);
+    document.body.removeChild(probe);
     return {
       charRatio: rect.width / 10 / 20 || 0.6,
       lineRatio: rect.height / 20 || 1.14,
@@ -140,6 +177,7 @@ export class TankUI {
   }
 
   setSpeed(speed) {
+    if (this.isWorldMode()) return;
     if (speed > 0) this.lastActiveSpeed = speed;
     this.tank.speed = speed;
     this.speedBtns.forEach((btn) => {
@@ -150,6 +188,7 @@ export class TankUI {
   }
 
   advanceCycle() {
+    if (this.isWorldMode()) return;
     this.tank.advanceToNextCycle();
     this.applyTheme();
     this.updateCycleButton();
@@ -158,6 +197,7 @@ export class TankUI {
   }
 
   updateCycleButton() {
+    if (this.isWorldMode()) return;
     const next = this.tank.getNextCycleTarget();
     const label = `Go to ${next.label}`;
     if (this.cycleBtn.textContent !== label) {
@@ -170,7 +210,13 @@ export class TankUI {
     if (document.body.dataset.theme !== resolved) {
       document.body.dataset.theme = resolved;
     }
-    const pace = this.tank.speed >= 43200 ? 'rapid' : this.tank.speed >= 3600 ? 'fast' : 'normal';
+    const pace = this.isWorldMode()
+      ? 'normal'
+      : this.tank.speed >= 43200
+        ? 'rapid'
+        : this.tank.speed >= 3600
+          ? 'fast'
+          : 'normal';
     if (document.body.dataset.cyclePace !== pace) {
       document.body.dataset.cyclePace = pace;
     }
@@ -201,22 +247,26 @@ export class TankUI {
   }
 
   renderConfigModal() {
-    this.configGroupsEl.innerHTML = FEATURE_META.map(
-      (group) => `
+    const isWorld = this.isWorldMode();
+    this.configGroupsEl.innerHTML = FEATURE_META.map((group) => {
+      const lockedGroup = isWorld && group.scope !== 'personal';
+      const scopeBadge = lockedGroup ? '<span class="config-scope-tag">World Server</span>' : '';
+      return `
         <section>
-          <h3 class="config-group-title">${escapeHtml(group.group)}</h3>
+          <h3 class="config-group-title">${escapeHtml(group.group)}${scopeBadge}</h3>
           <div class="config-list">
             ${group.items
               .map((item) => {
                 const checked = this.tank.isFeatureEnabled(item.key) ? 'checked' : '';
+                const disabled = lockedGroup ? 'disabled' : '';
                 return `
-                  <label class="config-row">
+                  <label class="config-row ${lockedGroup ? 'locked' : ''}">
                     <span class="config-copy">
                       <span class="config-label">${escapeHtml(item.label)}</span>
                       <span class="config-desc">${escapeHtml(item.description)}</span>
                     </span>
                     <span class="toggle-switch">
-                      <input type="checkbox" data-feature="${escapeHtml(item.key)}" ${checked}>
+                      <input type="checkbox" data-feature="${escapeHtml(item.key)}" ${checked} ${disabled}>
                       <span class="toggle-slider"></span>
                     </span>
                   </label>
@@ -225,8 +275,8 @@ export class TankUI {
               .join('')}
           </div>
         </section>
-      `,
-    ).join('');
+      `;
+    }).join('');
   }
 
   showFullscreenPopup(creature) {
@@ -278,7 +328,7 @@ export class TankUI {
       } else if (!enable && document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
-    } catch (err) {
+    } catch {
       // Viewport-maximized mode still works without native fullscreen
     }
 
@@ -298,9 +348,42 @@ export class TankUI {
       }
     });
     this.updateCycleButton();
+    this.updateCooldownUI();
+  }
+
+  updateCooldownUI() {
+    if (!this.isWorldMode()) {
+      this.feedDeckLabelEl.textContent = 'Feed';
+      this.addDeckLabelEl.textContent = 'Add Creature';
+      this.feedBtns.forEach((b) => { b.disabled = false; });
+      this.addBtns.forEach((b) => { b.disabled = false; });
+      return;
+    }
+
+    const connected = this.tank.connectionState === 'connected';
+    const feedRemSec = Math.ceil(this.tank.getFeedRemainingMs() / 1000);
+    const addRemSec = Math.ceil(this.tank.getAddRemainingMs() / 1000);
+    const isFull = this.tank.creatures.length >= this.tank.maxCreatures;
+
+    this.feedDeckLabelEl.textContent = feedRemSec > 0 ? `Feed (${feedRemSec}s)` : 'Feed';
+    this.addDeckLabelEl.textContent = isFull
+      ? 'Tank Full'
+      : addRemSec > 0
+        ? `Add (${addRemSec}s)`
+        : 'Add Creature';
+
+    const disableFeed = !connected || feedRemSec > 0;
+    const disableAdd = !connected || addRemSec > 0 || isFull;
+    this.feedBtns.forEach((b) => { b.disabled = disableFeed; });
+    this.addBtns.forEach((b) => { b.disabled = disableAdd; });
+
+    this.fullscreenFeedBarEl.querySelectorAll('.fs-feed-btn').forEach((b) => {
+      b.disabled = disableFeed;
+    });
   }
 
   startRename(id) {
+    if (this.isWorldMode()) return;
     this.renamingId = id;
     this.lastInspectorHtml = null;
     this.renderPanels();
@@ -312,7 +395,7 @@ export class TankUI {
   }
 
   commitRename(id, value) {
-    if (this.renamingId !== id) return;
+    if (this.isWorldMode() || this.renamingId !== id) return;
     this.renamingId = null;
     this.tank.renameCreature(id, value);
     saveTank(this.tank);
@@ -322,6 +405,15 @@ export class TankUI {
   }
 
   bindEvents() {
+    // Brand home link & mode switcher
+    this.brandHomeEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (this.isMaximized) this.setFullscreen(false);
+      this.onGoHome();
+    });
+    this.modeLocalBtn.addEventListener('click', () => this.onSwitchMode('local'));
+    this.modeWorldBtn.addEventListener('click', () => this.onSwitchMode('world'));
+
     // Clicking inside tank inspects/selects creature directly
     this.tankEl.addEventListener('pointerdown', (e) => {
       const { gx, gy } = this.pointerToGrid(e);
@@ -354,25 +446,27 @@ export class TankUI {
       this.tank.clearCursor();
     });
 
-    // Speed buttons
+    // Speed buttons (Local only)
     this.speedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         this.setSpeed(Number(btn.dataset.speed));
       });
     });
 
-    // Instant smart food drop buttons (bottom deck & fullscreen bar)
+    // Smart food drop buttons (bottom deck & fullscreen bar)
     this.feedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tank.addSmartFood(btn.dataset.food);
+        this.updateCooldownUI();
         this.onDirty();
       });
     });
 
     this.fullscreenFeedBarEl.addEventListener('click', (e) => {
       const btn = e.target.closest('.fs-feed-btn');
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       this.tank.addSmartFood(btn.dataset.food);
+      this.updateCooldownUI();
       this.onDirty();
     });
 
@@ -380,17 +474,18 @@ export class TankUI {
     this.addBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const created = this.tank.addCreature(btn.dataset.species, { stage: 0 });
-        if (created) {
+        if (!this.isWorldMode() && created) {
           this.renamingId = null;
           this.tank.selectedCreatureId = created.id;
           saveTank(this.tank);
           this.renderPanels();
-          this.onDirty();
         }
+        this.updateCooldownUI();
+        this.onDirty();
       });
     });
 
-    // Ongoing Day/Night cycle shift
+    // Ongoing Day/Night cycle shift (Local only)
     this.cycleBtn.addEventListener('click', () => this.advanceCycle());
 
     // Configuration modal
@@ -406,9 +501,15 @@ export class TankUI {
 
     this.configGroupsEl.addEventListener('change', (e) => {
       const input = e.target.closest('input[data-feature]');
-      if (!input) return;
-      this.tank.setFeature(input.dataset.feature, input.checked);
-      saveTank(this.tank);
+      if (!input || input.disabled) return;
+      const key = input.dataset.feature;
+      this.tank.setFeature(key, input.checked);
+      if (PERSONAL_FEATURE_KEYS.includes(key)) {
+        savePersonalFeatures(this.tank.features);
+      }
+      if (!this.isWorldMode()) {
+        saveTank(this.tank);
+      }
       this.syncControls();
       this.lastInspectorHtml = null;
       this.renderPanels();
@@ -417,7 +518,10 @@ export class TankUI {
 
     this.configDefaultsBtn.addEventListener('click', () => {
       this.tank.resetFeaturesToDefaults();
-      saveTank(this.tank);
+      savePersonalFeatures(this.tank.features);
+      if (!this.isWorldMode()) {
+        saveTank(this.tank);
+      }
       this.renderConfigModal();
       this.syncControls();
       this.lastInspectorHtml = null;
@@ -441,8 +545,9 @@ export class TankUI {
       }
     });
 
-    // Half-hidden Reset button: clears all fish, food, bubbles, roster list, and resets days to 0
+    // Half-hidden Reset button (Local only)
     this.resetTankBtn.addEventListener('click', () => {
+      if (this.isWorldMode()) return;
       this.renamingId = null;
       this.tank.clearTank();
       this.hideFullscreenPopup({ clearSelection: true });
@@ -454,8 +559,9 @@ export class TankUI {
       this.onDirty();
     });
 
-    // Clear dead
+    // Clear dead (Local only)
     this.clearDeadBtn.addEventListener('click', () => {
+      if (this.isWorldMode()) return;
       this.tank.clearDeadCreatures();
       saveTank(this.tank);
       this.renderPanels();
@@ -472,8 +578,9 @@ export class TankUI {
       this.onDirty();
     });
 
-    // Inspector actions (Remove & Rename)
+    // Inspector actions (Remove & Rename — Local only)
     this.inspectorEl.addEventListener('click', (e) => {
+      if (this.isWorldMode()) return;
       const removeBtn = e.target.closest('[data-action="remove-creature"]');
       if (removeBtn) {
         this.renamingId = null;
@@ -511,6 +618,7 @@ export class TankUI {
 
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
+      if (this.appShellEl.hidden) return;
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       if (e.key === 'Escape') {
         if (this.isConfigOpen()) {
@@ -523,16 +631,16 @@ export class TankUI {
         }
       }
       const key = e.key.toLowerCase();
-      if (key === '1') { this.tank.addSmartFood('flakes'); this.onDirty(); }
-      else if (key === '2') { this.tank.addSmartFood('minnows'); this.onDirty(); }
-      else if (key === '3') { this.tank.addSmartFood('algae'); this.onDirty(); }
-      else if (key === 'd') this.advanceCycle();
+      if (key === '1') { this.tank.addSmartFood('flakes'); this.updateCooldownUI(); this.onDirty(); }
+      else if (key === '2') { this.tank.addSmartFood('minnows'); this.updateCooldownUI(); this.onDirty(); }
+      else if (key === '3') { this.tank.addSmartFood('algae'); this.updateCooldownUI(); this.onDirty(); }
+      else if (key === 'd' && !this.isWorldMode()) this.advanceCycle();
       else if (key === 'c') {
         if (this.isConfigOpen()) this.closeConfig();
         else this.openConfig();
       }
       else if (key === 'f') this.setFullscreen(!this.isMaximized);
-      else if (e.code === 'Space') {
+      else if (e.code === 'Space' && !this.isWorldMode()) {
         e.preventDefault();
         this.setSpeed(this.tank.speed === 0 ? this.lastActiveSpeed || 1 : 0);
       }
@@ -559,12 +667,13 @@ export class TankUI {
           ? 'fleeing'
           : '';
 
-    const isEditing = includeActions && this.renamingId === selected.id;
+    const canEdit = includeActions && !this.isWorldMode();
+    const isEditing = canEdit && this.renamingId === selected.id;
     const nameHtml = isEditing
       ? `<input type="text" class="rename-input" data-id="${escapeHtml(selected.id)}" value="${escapeHtml(selected.name)}" maxlength="22" aria-label="Creature name">`
       : `<span class="inspector-name-wrap">
           <span>${sp.icon} ${escapeHtml(selected.name)}</span>
-          ${includeActions ? `<button type="button" class="btn rename-btn" data-action="rename-creature" data-id="${escapeHtml(selected.id)}" title="Rename creature">✎</button>` : ''}
+          ${canEdit ? `<button type="button" class="btn rename-btn" data-action="rename-creature" data-id="${escapeHtml(selected.id)}" title="Rename creature">✎</button>` : ''}
         </span>`;
 
     const traitRow = this.tank.isFeatureEnabled('personalities')
@@ -584,7 +693,7 @@ export class TankUI {
         ? `<div class="stat-row"><span class="muted">Auto-clean</span><span>${formatDuration(Math.max(0, CONFIG.DEAD_DECAY_SEC - selected.deadAgeSec))} left</span></div>`
         : '';
 
-    const actionsHtml = includeActions
+    const actionsHtml = canEdit
       ? `<div class="inspector-actions">
           <button type="button" class="btn btn-danger btn-xs" data-action="remove-creature" data-id="${escapeHtml(selected.id)}">Remove</button>
         </div>`
@@ -636,33 +745,68 @@ export class TankUI {
 
     const availableFoods = FOOD_ORDER.filter((id) => needed.has(id));
     const sig = availableFoods.join(',');
-    if (sig === this.lastFullscreenFeedSig) return;
-    this.lastFullscreenFeedSig = sig;
+    if (sig !== this.lastFullscreenFeedSig) {
+      this.lastFullscreenFeedSig = sig;
+      this.fullscreenFeedBarEl.innerHTML = availableFoods
+        .map((id) => {
+          const def = FOOD_TYPES[id];
+          return `<button type="button" class="btn fs-feed-btn" data-food="${escapeHtml(id)}" title="Drop ${escapeHtml(def.name)}">${escapeHtml(def.shortLabel)}</button>`;
+        })
+        .join('');
+    }
+    this.updateCooldownUI();
+  }
 
-    this.fullscreenFeedBarEl.innerHTML = availableFoods
-      .map((id) => {
-        const def = FOOD_TYPES[id];
-        return `<button type="button" class="btn fs-feed-btn" data-food="${escapeHtml(id)}" title="Drop ${escapeHtml(def.name)}">${escapeHtml(def.shortLabel)}</button>`;
-      })
-      .join('');
+  updateWorldStatusUI() {
+    if (!this.isWorldMode()) {
+      this.worldNoticeEl.classList.remove('visible');
+      return;
+    }
+
+    const state = this.tank.connectionState;
+    let badgeText = '🌐 Connecting…';
+    let offline = true;
+    if (state === 'connected') {
+      badgeText = `🌐 ${this.tank.viewers} online`;
+      offline = false;
+    } else if (state === 'reconnecting') {
+      badgeText = '🌐 Reconnecting…';
+    }
+    if (this.worldBadgeEl.textContent !== badgeText) {
+      this.worldBadgeEl.textContent = badgeText;
+    }
+    this.worldBadgeEl.classList.toggle('offline', offline);
+
+    const notice = this.tank.getActiveNotice();
+    if (notice) {
+      if (this.worldNoticeEl.textContent !== notice) {
+        this.worldNoticeEl.textContent = notice;
+      }
+      this.worldNoticeEl.classList.add('visible');
+    } else {
+      this.worldNoticeEl.classList.remove('visible');
+    }
   }
 
   renderPanels() {
     this.applyTheme();
     this.updateCycleButton();
     this.updateDaysCounter();
+    this.updateWorldStatusUI();
+    this.updateCooldownUI();
 
     const alive = this.tank.creatures.filter((c) => c.alive);
     const dead = this.tank.creatures.filter((c) => !c.alive);
     const hungry = alive.filter((c) => c.hunger / getStageDef(c).maxHunger <= 0.3);
     const hunting = alive.filter((c) => c.state === 'hunting');
+    const titlePrefix = this.isWorldMode() ? 'World Tank' : 'ASCII Fish Tank';
 
     const title =
       alive.length === 0
-        ? '☠ ASCII Fish Tank'
+        ? `☠ ${titlePrefix}`
         : hunting.length > 0 || hungry.length > 0
-          ? '⚠ ASCII Fish Tank'
-          : '🪼 ASCII Fish Tank';
+          ? `⚠ ${titlePrefix}`
+          : `${this.isWorldMode() ? '🌐' : '🪼'} ${titlePrefix}`;
     if (document.title !== title) {
       document.title = title;
     }
@@ -685,13 +829,14 @@ export class TankUI {
       return;
     }
 
-    const countText = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES}`;
+    const maxCap = this.tank.maxCreatures ?? CONFIG.MAX_CREATURES;
+    const countText = `${this.tank.creatures.length} / ${maxCap}`;
     if (this.rosterCountEl.textContent !== countText) {
       this.rosterCountEl.textContent = countText;
     }
-    this.clearDeadBtn.hidden = dead.length === 0;
+    this.clearDeadBtn.hidden = this.isWorldMode() || dead.length === 0;
 
-    // Inspector Card (skip DOM write while user is actively typing a rename)
+    // Inspector Card
     if (!this.renamingId || this.renamingId !== this.tank.selectedCreatureId) {
       if (!selected) {
         const emptyHtml = '<p class="muted">Click a creature in the tank or roster to inspect its stats.</p>';
@@ -709,14 +854,13 @@ export class TankUI {
         }
       }
     } else if (this.lastInspectorHtml === null) {
-      // First render of rename input
       this.inspectorEl.classList.remove('empty');
       const editHtml = this.buildInspectorMarkup(selected, true);
       this.inspectorEl.innerHTML = editHtml;
       this.lastInspectorHtml = editHtml;
     }
 
-    // Roster List (diffed before DOM write to preserve scroll & clicks; fixed columns prevent shifting)
+    // Roster List (fixed 3 columns prevent shifting)
     const rosterHtml = this.tank.creatures
       .map((c) => {
         const sp = SPECIES[c.speciesId];

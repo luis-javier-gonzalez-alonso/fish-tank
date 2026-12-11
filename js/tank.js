@@ -23,9 +23,13 @@ function getLocalTimeOfDaySec(date = new Date()) {
 }
 
 export class Tank {
-  constructor(cols = 96, rows = 34) {
+  constructor(cols = 96, rows = 34, limits = {}) {
     this.cols = cols;
     this.rows = rows;
+    this.maxCreatures = limits.maxCreatures ?? CONFIG.MAX_CREATURES;
+    this.maxFoods = limits.maxFoods ?? CONFIG.MAX_FOODS;
+    this.maxAlgae = limits.maxAlgae ?? CONFIG.MAX_ALGAE;
+    this.popCapScale = limits.popCapScale ?? (this.maxCreatures / CONFIG.MAX_CREATURES);
     this.creatures = [];
     this.foods = [];
     this.bubbles = [];
@@ -150,7 +154,7 @@ export class Tank {
   }
 
   addCreature(speciesId, opts = {}) {
-    if (this.creatures.length >= CONFIG.MAX_CREATURES) {
+    if (this.creatures.length >= this.maxCreatures) {
       return null;
     }
     const creature = createCreature(speciesId, this, opts);
@@ -200,7 +204,7 @@ export class Tank {
   }
 
   dropFood(typeId, x, y, opts = {}) {
-    if (this.foods.length >= CONFIG.MAX_FOODS) {
+    if (this.foods.length >= this.maxFoods) {
       const expIdx = this.foods.findIndex((item) => FOOD_TYPES[item.type]?.expires);
       if (expIdx >= 0) {
         this.foods.splice(expIdx, 1);
@@ -793,7 +797,7 @@ export class Tank {
 
     this.creatures = [];
     for (const raw of data.creatures) {
-      if (!raw || !SPECIES[raw.speciesId] || this.creatures.length >= CONFIG.MAX_CREATURES) continue;
+      if (!raw || !SPECIES[raw.speciesId] || this.creatures.length >= this.maxCreatures) continue;
       const c = createCreature(raw.speciesId, this, {
         id: raw.id,
         name: raw.name,
@@ -819,7 +823,7 @@ export class Tank {
     this.foods = Array.isArray(data.foods)
       ? data.foods
           .filter((f) => f && f.type && FOOD_TYPES[f.type])
-          .slice(0, CONFIG.MAX_FOODS)
+          .slice(0, this.maxFoods)
           .map((raw) => {
             const entering = Boolean(raw.entering);
             const fx = entering

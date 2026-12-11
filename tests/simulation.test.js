@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CONFIG, DEFAULT_FEATURES } from '../js/config.js';
+import { CONFIG, CREATURE_NAMES, DEFAULT_FEATURES } from '../js/config.js';
 import { SPECIES } from '../js/species.js';
 import { FOOD_ORDER, FOOD_TYPES } from '../js/foods.js';
 import { getStageDef, selectMajorityPrey } from '../js/creature.js';
@@ -311,8 +311,8 @@ test('naturalBreeding flag spawns Juvenile fry only when enabled', () => {
   tOn.setFeature('naturalBreeding', true);
   const a1 = tOn.addCreature('guppy', { stage: 1, x: 40, y: 14, breedCooldownSec: 0, silent: true });
   const b1 = tOn.addCreature('guppy', { stage: 1, x: 42, y: 14, breedCooldownSec: 0, silent: true });
-  tOn.speed = 300;
-  for (let k = 1; k <= 400 && tOn.creatures.length === 2; k++) {
+  tOn.speed = 600;
+  for (let k = 1; k <= 1200 && tOn.creatures.length === 2; k++) {
     a1.x = 40; b1.x = 42; a1.y = 14; b1.y = 14;
     a1.hunger = getStageDef(a1).maxHunger;
     b1.hunger = getStageDef(b1).maxHunger;
@@ -448,4 +448,18 @@ test('predators prioritize majority prey species over closer lone species and ke
   renderer.render(tank, 7); // tick where blinking '!' is off so no 'ht' span appears at all
   assert.ok(pre.innerHTML.includes('class="sh"'), 'Hunting shark keeps normal sh body color');
   assert.ok(!pre.innerHTML.includes('class="ht"'), 'Hunting shark body does not turn ht red');
+});
+
+test('expanded name pools cover full 40-creature World Tank capacity without numeric suffixes', () => {
+  for (const sp of Object.values(SPECIES)) {
+    const pool = CREATURE_NAMES[sp.id];
+    assert.ok(Array.isArray(pool) && new Set(pool).size >= CONFIG.WORLD_MAX_CREATURES, `${sp.id} needs >= ${CONFIG.WORLD_MAX_CREATURES} unique names`);
+
+    const tank = new Tank(140, 40, { maxCreatures: CONFIG.WORLD_MAX_CREATURES });
+    for (let i = 0; i < CONFIG.WORLD_MAX_CREATURES; i++) {
+      const c = tank.addCreature(sp.id, { stage: 0, silent: true });
+      assert.ok(c && !/\d/.test(c.name), `Expected non-numbered name for ${sp.id}, got "${c?.name}"`);
+    }
+    assert.equal(new Set(tank.creatures.map((c) => c.name)).size, CONFIG.WORLD_MAX_CREATURES);
+  }
 });

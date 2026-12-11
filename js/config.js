@@ -1,4 +1,5 @@
 export const DEFAULT_FEATURES = {
+  // Ecosystem / Simulation features (editable in Local, server-controlled in World)
   algaeReproduction: true,
   autoFeedFlakes: false,
   autoFeedSmart: false,
@@ -8,18 +9,46 @@ export const DEFAULT_FEATURES = {
   playfulTag: true,
   predatorRespect: true,
   curiosityAndRest: true,
-  cursorInteraction: true,
   personalities: true,
-  multiColorSprites: true,
-  livingAtmosphere: true,
   naturalBreeding: true,
   extraSpecies: true,
+  // Personal / Visual features (always per-browser, editable in both Local & World)
+  cursorInteraction: true,
+  multiColorSprites: true,
+  livingAtmosphere: true,
   ambientAudio: false, // Muted by default
+};
+
+export const PERSONAL_FEATURE_KEYS = [
+  'cursorInteraction',
+  'multiColorSprites',
+  'livingAtmosphere',
+  'ambientAudio',
+];
+
+export const WORLD_DEFAULT_FEATURES = {
+  algaeReproduction: true,
+  autoFeedFlakes: false, // Off by default in World: relies on visitors & survival ecology
+  autoFeedSmart: false,
+  oldAgeDeath: true,
+  autoCleanDead: true,
+  bubblePlay: true,
+  playfulTag: true,
+  predatorRespect: true,
+  curiosityAndRest: true,
+  personalities: true,
+  naturalBreeding: true,
+  extraSpecies: true,
+  cursorInteraction: false,
+  multiColorSprites: true,
+  livingAtmosphere: true,
+  ambientAudio: false,
 };
 
 export const FEATURE_META = [
   {
     group: 'Ecosystem & Feeding',
+    scope: 'ecosystem',
     items: [
       {
         key: 'algaeReproduction',
@@ -60,6 +89,7 @@ export const FEATURE_META = [
   },
   {
     group: 'Interactions & Play',
+    scope: 'ecosystem',
     items: [
       {
         key: 'bubblePlay',
@@ -82,11 +112,6 @@ export const FEATURE_META = [
         description: 'Bottom dwellers nap by rocks, curious fish inspect newcomers, and night jellyfish glow in sync.',
       },
       {
-        key: 'cursorInteraction',
-        label: 'Cursor Ripples & Following',
-        description: 'Moving the pointer leaves gentle ripples that curious fish follow and shy fish dodge.',
-      },
-      {
         key: 'personalities',
         label: 'Creature Personalities',
         description: 'Each creature has a subtle trait (Playful, Curious, Chill, Shy, Glutton) shaping its habits.',
@@ -94,8 +119,14 @@ export const FEATURE_META = [
     ],
   },
   {
-    group: 'Atmosphere & Polish',
+    group: 'Visuals & Personal Preferences',
+    scope: 'personal',
     items: [
+      {
+        key: 'cursorInteraction',
+        label: 'Cursor Ripples & Following',
+        description: 'Moving the pointer leaves gentle ripples (and in Local mode curious fish follow).',
+      },
       {
         key: 'multiColorSprites',
         label: 'Multi-Color ASCII Accents',
@@ -123,7 +154,7 @@ export const CONFIG = {
   BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours
   MAX_OFFLINE_CATCHUP_SEC: 7 * 86400, // Cap offline catch-up at 7 days
   OFFLINE_STEP_SEC: 60, // Coarse step size for offline catch-up
-  HIGH_SPEED_SUBSTEP_SEC: 180, // Max 3 sim min per biological substep at 1h/s & 1d/s
+  HIGH_SPEED_SUBSTEP_SEC: 180, // Max 3 sim min per biological substep at 1h/s & 12h/s
   AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s when active
 
   // Speed presets (sim seconds per real second): Pause, 1s/s, 1m/s, 10m/s, 1h/s, 12h/s
@@ -138,12 +169,22 @@ export const CONFIG = {
   BASE_FONT_SIZE: 13.5,
   MIN_FONT_SIZE: 7.2,
 
-  // Ecosystem limits
+  // Local ecosystem limits
   MAX_CREATURES: 24,
   MAX_FOODS: 48,
   MAX_ALGAE: 14,
   MAX_BUBBLES: 100,
   MAX_EFFECTS: 48,
+
+  // Shared World Tank limits & cooldowns
+  WORLD_COLS: 140,
+  WORLD_ROWS: 40,
+  WORLD_MAX_CREATURES: 40,
+  WORLD_MAX_FOODS: 72,
+  WORLD_MAX_ALGAE: 24,
+  WORLD_FEED_COOLDOWN_MS: 6000, // 6 seconds per visitor between feed actions
+  WORLD_ADD_COOLDOWN_MS: 90000, // 90 seconds per visitor between adding creatures
+  WORLD_BROADCAST_MS: 250, // 4 Hz authoritative snapshots
 
   // Growth, breeding, lifespan & predation mechanics
   GROWTH_MIN_HUNGER_RATIO: 0.30,
@@ -157,12 +198,13 @@ export const CONFIG = {
   PREY_FLEE_RADIUS: 18,
   FLAKE_DROP_COUNT: 7, // Flakes sprinkled randomly per drop
   FLAKE_LIFETIME_SEC: 5400, // Durable flakes dissolve after 90 sim minutes
-  AUTOFEED_HUNGER_THRESHOLD: 0.64, // Trigger autofeed when hunger dips below 64% (healthy breeding range)
+  AUTOFEED_HUNGER_THRESHOLD: 0.64, // Trigger autofeed when hunger dips below 64%
   AUTOFEED_COOLDOWN_SEC: 600, // Minimum 10 sim minutes between auto-drops of same food type
-  ALGAE_SPREAD_BASE_SEC: 4.5 * 3600, // Balanced algae doubling ~4.5 sim hours (+/-25% jitter, daylight boosted)
+  ALGAE_SPREAD_BASE_SEC: 4.5 * 3600, // Balanced algae doubling ~4.5 sim hours (+/-25% jitter)
 
-  // Storage key
+  // Storage keys
   STORAGE_KEY: 'ascii_fish_tank_v1',
+  PERSONAL_STORAGE_KEY: 'ascii_fish_tank_personal_v1',
 };
 
 export const STAGE_NAMES = ['Juvenile', 'Adult', 'Elder'];
@@ -177,13 +219,62 @@ export function getVisualPaceScale(speed) {
   return 4.1;
 }
 
+// 42+ unique names per species so even a full 40-creature World Tank of one species never needs numbers
 export const CREATURE_NAMES = {
-  guppy: ['Pip', 'Zip', 'Glint', 'Spark', 'Lumi', 'Nibble', 'Flick', 'Azure', 'Dot', 'Fizz'],
-  goldfish: ['Sunny', 'Mochi', 'Clementine', 'Nugget', 'Koi', 'Amber', 'Pebble', 'Marmalade', 'Sol', 'Yuzu'],
-  jellyfish: ['Aurelia', 'Nova', 'Nebula', 'Vesper', 'Lyra', 'Astra', 'Glow', 'Drift', 'Celeste', 'Lumen'],
-  catfish: ['Whiskers', 'Moss', 'Barnaby', 'Muddy', 'Scuttle', 'Bramble', 'Otto', 'Clover', 'Pebbles', 'Sprout'],
-  shark: ['Finn', 'Mako', 'Riptide', 'Vex', 'Cobalt', 'Shadow', 'Bolt', 'Kira', 'Surge', 'Nautilus'],
-  seahorse: ['Coral', 'Sway', 'Breeze', 'Kelp', 'Tide', 'Reed', 'Pony', 'Wisp', 'Cove', 'Pearl'],
-  crab: ['Pinch', 'Sheldon', 'Clack', 'Sandy', 'Nugget', 'Pebble', 'Snap', 'Rusty', 'Dune', 'Crumb'],
-  manta: ['Glide', 'Skye', 'Zephyr', 'Mantle', 'Vela', 'Sora', 'Breeze', 'Horizon', 'Cloud', 'Halo'],
+  guppy: [
+    'Pip', 'Zip', 'Glint', 'Spark', 'Lumi', 'Nibble', 'Flick', 'Azure', 'Dot', 'Fizz',
+    'Skim', 'Dart', 'Shimmer', 'Bloop', 'Cyan', 'Flash', 'Twinkle', 'Sprite', 'Zing', 'Mote',
+    'Ripple', 'Glimmer', 'Vibe', 'Dash', 'Dew', 'Pixel', 'Breezy', 'Wink', 'Pulse', 'Aqua',
+    'Glitter', 'Speck', 'Misty', 'Jolt', 'Tidelet', 'Flit', 'Kip', 'Peb', 'Zest', 'Nori',
+    'Bibi', 'Nyx', 'Lark', 'Koiya',
+  ],
+  goldfish: [
+    'Sunny', 'Mochi', 'Clementine', 'Nugget', 'Koi', 'Amber', 'Pebble', 'Marmalade', 'Sol', 'Yuzu',
+    'Marigold', 'Tangerine', 'Honey', 'Saffron', 'Apricot', 'Mango', 'Peach', 'Buttercup', 'Citrus', 'Topaz',
+    'Ginger', 'Papaya', 'Aurelia', 'Sunkist', 'Nectar', 'Ochre', 'Gilded', 'Biscuit', 'Waffle', 'Sorbet',
+    'Caramel', 'Toffee', 'Pumpkin', 'Goldie', 'Cheddar', 'Maple', 'Persimmon', 'Dandelion', 'Chai', 'Brulée',
+    'Boba', 'Roux', 'Sunbeam', 'Saffi',
+  ],
+  jellyfish: [
+    'Aurelia', 'Nova', 'Nebula', 'Vesper', 'Lyra', 'Astra', 'Glow', 'Drift', 'Celeste', 'Lumen',
+    'Orchid', 'Prism', 'Cosmos', 'Halo', 'Eos', 'Selene', 'Pulsar', 'Iris', 'Wisp', 'Velvet',
+    'Solstice', 'Aurora', 'Zephyr', 'Plume', 'Nyxia', 'Calypso', 'Siren', 'Gossamer', 'Opal', 'Mirage',
+    'Cassiopeia', 'Vega', 'Seraph', 'Rhea', 'Thalia', 'Electra', 'Pleiades', 'Nerina', 'Sable', 'Elara',
+    'Aether', 'Caelum', 'Lira', 'Faye',
+  ],
+  catfish: [
+    'Whiskers', 'Moss', 'Barnaby', 'Muddy', 'Scuttle', 'Bramble', 'Otto', 'Clover', 'Pebbles', 'Sprout',
+    'Buster', 'Silt', 'Truffle', 'Rumble', 'Muddle', 'Fern', 'Sedge', 'Bogart', 'Root', 'Cobble',
+    'Gravel', 'Siltie', 'Toad', 'Walrus', 'Moose', 'Barbel', 'Creek', 'Basalt', 'Shale', 'Loam',
+    'Thistle', 'Brambley', 'Flint', 'Pudge', 'Noodle', 'Huckle', 'Otis', 'Gus', 'Burt', 'Puddles',
+    'Tawny', 'Rufus', 'Binky', 'Milo',
+  ],
+  shark: [
+    'Finn', 'Mako', 'Riptide', 'Vex', 'Cobalt', 'Shadow', 'Bolt', 'Kira', 'Surge', 'Nautilus',
+    'Razor', 'Jet', 'Slate', 'Tempest', 'Reef', 'Torpedo', 'Trident', 'Gale', 'Typhoon', 'Saber',
+    'Chrome', 'Vortex', 'Phantom', 'Breaker', 'Dagger', 'Onyx', 'Squall', 'Harpoon', 'Keel', 'Jaws',
+    'Kestrel', 'Storm', 'Stryker', 'Zephyrus', 'Nero', 'Titan', 'Rift', 'Corsair', 'Aegis', 'Kodiak',
+    'Sable', 'Bane', 'Drake', 'Crest',
+  ],
+  seahorse: [
+    'Coral', 'Sway', 'Breeze', 'Kelp', 'Tide', 'Reed', 'Pony', 'Wisp', 'Cove', 'Pearl',
+    'Tassel', 'Frond', 'Bramble', 'Seagrass', 'Riddle', 'Fable', 'Pippin', 'Lace', 'Mallow', 'Sedge',
+    'Brine', 'Spindle', 'Tulle', 'Flute', 'Cinnamon', 'Sorrel', 'Bambi', 'Fernie', 'Clover', 'Quill',
+    'Gossam', 'Locket', 'Minnie', 'Nori', 'Petal', 'Saffron', 'Tansy', 'Vervain', 'Willow', 'Yarrow',
+    'Bramblett', 'Fawn', 'Posy', 'Thimble',
+  ],
+  crab: [
+    'Pinch', 'Sheldon', 'Clack', 'Sandy', 'Nugget', 'Pebble', 'Snap', 'Rusty', 'Dune', 'Crumb',
+    'Barnacle', 'Scamper', 'Shelly', 'Krabby', 'Tidepool', 'Coraline', 'Conch', 'Whelk', 'Periwinkle', 'Scuttler',
+    'Grit', 'Chitin', 'Clawdia', 'Biscuit', 'Crumble', 'Scurry', 'Morsel', 'Driftwood', 'Bouldy', 'Shingle',
+    'Pincer', 'Nautilus', 'Cowrie', 'Limpet', 'Snailor', 'Turret', 'Cashew', 'Pistachio', 'Acorn', 'Walnut',
+    'Chip', 'Nibs', 'Click', 'Rubble',
+  ],
+  manta: [
+    'Glide', 'Skye', 'Zephyr', 'Mantle', 'Vela', 'Sora', 'Breeze', 'Horizon', 'Cloud', 'Halo',
+    'Cirrus', 'Stratus', 'Albatross', 'Aero', 'Swoop', 'Valkyrie', 'Drifter', 'Nimbus', 'Kite', 'Soar',
+    'Pelagic', 'Abyss', 'Indigo', 'Solace', 'Serene', 'Boreal', 'Austral', 'Swell', 'Current', 'Mantra',
+    'Sails', 'Gossamer', 'Lullaby', 'Tranquil', 'Cielo', 'Aether', 'Orion', 'Lyric', 'Sonata', 'Cadenza',
+    'Echo', 'Sigh', 'Calm', 'Velour',
+  ],
 };

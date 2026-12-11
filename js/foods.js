@@ -71,13 +71,15 @@ export function createFood(typeId, x, y, cols, opts = {}) {
 
 export function tryReproduceAlgae(parent, tank) {
   const { foods, cols, rows } = tank;
-  if (foods.length >= CONFIG.MAX_FOODS) return null;
+  const maxFoods = tank.maxFoods ?? CONFIG.MAX_FOODS;
+  const maxAlgae = tank.maxAlgae ?? CONFIG.MAX_ALGAE;
+  if (foods.length >= maxFoods) return null;
 
   let algaeCount = 0;
   for (let i = 0; i < foods.length; i++) {
     if (foods[i].type === 'algae') algaeCount++;
   }
-  if (algaeCount >= CONFIG.MAX_ALGAE) return null;
+  if (algaeCount >= maxAlgae) return null;
 
   // Pick a nearby floor spot around the parent algae without stacking directly on another patch
   for (let attempt = 0; attempt < 6; attempt++) {
