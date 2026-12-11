@@ -145,12 +145,14 @@ export function updateFoods(tank, dt, tickCount) {
         f.x += Math.sin(tickCount * 0.09 + f.phase) * 0.025;
       } else {
         f.settled = true;
-        // Uneaten settled algae gradually reproduces around itself
-        f.spreadAgeSec += dt;
-        if (f.spreadAgeSec >= f.nextSpreadSec) {
-          f.spreadAgeSec = 0;
-          f.nextSpreadSec = rollAlgaeSpreadSec();
-          tryReproduceAlgae(f, tank);
+        // Uneaten settled algae gradually reproduces around itself when feature is enabled
+        if (tank.isFeatureEnabled('algaeReproduction')) {
+          f.spreadAgeSec += dt;
+          if (f.spreadAgeSec >= f.nextSpreadSec) {
+            f.spreadAgeSec = 0;
+            f.nextSpreadSec = rollAlgaeSpreadSec();
+            tryReproduceAlgae(f, tank);
+          }
         }
       }
       f.x = Math.max(2, Math.min(cols - 3, f.x));

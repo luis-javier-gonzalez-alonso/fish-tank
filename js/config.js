@@ -1,10 +1,105 @@
+export const DEFAULT_FEATURES = {
+  algaeReproduction: true,
+  bubblePlay: true,
+  playfulTag: true,
+  predatorRespect: true,
+  curiosityAndRest: true,
+  cursorInteraction: true,
+  personalities: true,
+  multiColorSprites: true,
+  livingAtmosphere: true,
+  naturalBreeding: true,
+  extraSpecies: true,
+  ambientAudio: false, // Muted by default
+};
+
+export const FEATURE_META = [
+  {
+    group: 'Ecosystem',
+    items: [
+      {
+        key: 'algaeReproduction',
+        label: 'Algae Reproduction',
+        description: 'Uneaten settled algae slowly spreads nearby patches along the sand floor.',
+      },
+      {
+        key: 'naturalBreeding',
+        label: 'Natural Breeding',
+        description: 'Two well-fed Adult/Elder fish of the same species can occasionally spawn a Juvenile fry.',
+      },
+      {
+        key: 'extraSpecies',
+        label: 'Extra Relaxing Species',
+        description: 'Enable adding Seahorses, Hermit Crabs, and Manta Rays to the tank.',
+      },
+    ],
+  },
+  {
+    group: 'Interactions & Play',
+    items: [
+      {
+        key: 'bubblePlay',
+        label: 'Bubble Chasing & Play',
+        description: 'Well-fed fish chase, pop, and surf upward through rising bubble streams.',
+      },
+      {
+        key: 'playfulTag',
+        label: 'Playful Tag & Loops',
+        description: 'Fed fish of the same species initiate brief non-lethal playful chases.',
+      },
+      {
+        key: 'predatorRespect',
+        label: 'Respectful Predator Space',
+        description: 'Smaller fish smoothly part ways as calm giants glide past.',
+      },
+      {
+        key: 'curiosityAndRest',
+        label: 'Curiosity, Naps & Resonance',
+        description: 'Bottom dwellers nap by rocks, curious fish inspect newcomers, and night jellyfish glow in sync.',
+      },
+      {
+        key: 'cursorInteraction',
+        label: 'Cursor Ripples & Following',
+        description: 'Moving the pointer leaves gentle ripples that curious fish follow and shy fish dodge.',
+      },
+      {
+        key: 'personalities',
+        label: 'Creature Personalities',
+        description: 'Each creature has a subtle trait (Playful, Curious, Chill, Shy, Glutton) shaping its habits.',
+      },
+    ],
+  },
+  {
+    group: 'Atmosphere & Polish',
+    items: [
+      {
+        key: 'multiColorSprites',
+        label: 'Multi-Color ASCII Accents',
+        description: 'Highlight fins, whiskers, eyes, shells, and bioluminescent wingtips in distinct colors.',
+      },
+      {
+        key: 'livingAtmosphere',
+        label: 'Sunbeams & Air-Stone Bubbler',
+        description: 'Daylight sunbeams, twilight shimmer, night plankton, and a rhythmic rock bubbler.',
+      },
+      {
+        key: 'ambientAudio',
+        label: 'Underwater Ambient Audio',
+        description: 'Soft procedural underwater murmur and gentle bubble bloops (muted by default).',
+      },
+    ],
+  },
+];
+
+export const TRAITS = ['Playful', 'Curious', 'Chill', 'Shy', 'Glutton'];
+
 export const CONFIG = {
   // Simulation timing
   TICK_MS: 50, // 20 FPS, matching POC smoothness
-  BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours for 100% -> 0% at 1x (same as POC)
+  BASE_HUNGER_DRAIN_SECONDS: 86400, // 24 real hours for 100% -> 0% at 1x
   MAX_OFFLINE_CATCHUP_SEC: 7 * 86400, // Cap offline catch-up at 7 days
   OFFLINE_STEP_SEC: 60, // Coarse step size for offline catch-up
-  AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s
+  AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s when active
 
   // Speed presets
   SPEEDS: [0, 1, 10, 60, 300],
@@ -22,13 +117,15 @@ export const CONFIG = {
   MAX_CREATURES: 24,
   MAX_FOODS: 36,
   MAX_ALGAE: 14,
-  MAX_BUBBLES: 90,
-  MAX_EVENTS: 24,
+  MAX_BUBBLES: 100,
+  MAX_EFFECTS: 48,
 
-  // Growth & predation mechanics
-  GROWTH_MIN_HUNGER_RATIO: 0.30, // Must be at least 30% fed to grow
-  GROWTH_JITTER: 0.25, // +/- 25% random jitter per creature per stage
-  PREY_FLEE_RADIUS: 18, // Distance at which smaller fish detect a hunting predator
+  // Growth, breeding & predation mechanics
+  GROWTH_MIN_HUNGER_RATIO: 0.30,
+  GROWTH_JITTER: 0.25,
+  PREY_FLEE_RADIUS: 18,
+  BREED_MIN_HUNGER_RATIO: 0.72,
+  BREED_COOLDOWN_SEC: 6 * 3600, // 6 sim hours cooldown per parent
   FOOD_LIFETIME_SEC: 900, // Expiring foods (flakes, pellets) dissolve after 15 sim minutes
   ALGAE_SPREAD_BASE_SEC: 1800, // Uneaten settled algae reproduces ~every 30 sim min (+/-25% jitter)
 
@@ -44,4 +141,7 @@ export const CREATURE_NAMES = {
   jellyfish: ['Aurelia', 'Nova', 'Nebula', 'Vesper', 'Lyra', 'Astra', 'Glow', 'Drift', 'Celeste', 'Lumen'],
   catfish: ['Whiskers', 'Moss', 'Barnaby', 'Muddy', 'Scuttle', 'Bramble', 'Otto', 'Clover', 'Pebbles', 'Sprout'],
   shark: ['Finn', 'Mako', 'Riptide', 'Vex', 'Cobalt', 'Shadow', 'Bolt', 'Kira', 'Surge', 'Nautilus'],
+  seahorse: ['Coral', 'Sway', 'Breeze', 'Kelp', 'Tide', 'Reed', 'Pony', 'Wisp', 'Cove', 'Pearl'],
+  crab: ['Pinch', 'Sheldon', 'Clack', 'Sandy', 'Nugget', 'Pebble', 'Snap', 'Rusty', 'Dune', 'Crumb'],
+  manta: ['Glide', 'Skye', 'Zephyr', 'Mantle', 'Vela', 'Sora', 'Breeze', 'Horizon', 'Cloud', 'Halo'],
 };

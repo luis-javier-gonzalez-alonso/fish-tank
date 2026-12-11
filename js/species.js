@@ -5,18 +5,21 @@ export const SPECIES = {
     icon: '🐟',
     diet: ['flakes'],
     colorClass: 'ng',
+    accentMap: { '°': 'se', '(': 'g', ')': 'g' },
     metabolism: 1.05,
-    desperationThreshold: 0, // Peaceful herbivore/planktivore, never hunts fish
+    desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'school',
+    canPlayBubbles: true,
+    canPlayTag: true,
     baseSpeed: 0.36,
     burstSpeed: 0.62,
-    depthRange: [0.12, 0.78], // Fraction of water height
+    depthRange: [0.12, 0.78],
     stages: [
       {
         sizeTier: 1,
         maxHunger: 16,
-        growthBaseSec: 3.5 * 3600, // ~3.5h at 1x (~42s at 300x)
+        growthBaseSec: 3.5 * 3600,
         halfW: 2,
         halfH: 1,
         right: ['>°>'],
@@ -27,7 +30,7 @@ export const SPECIES = {
       {
         sizeTier: 1,
         maxHunger: 20,
-        growthBaseSec: 8 * 3600, // ~8h at 1x (~96s at 300x)
+        growthBaseSec: 8 * 3600,
         halfW: 2,
         halfH: 1,
         right: ['><°>'],
@@ -55,10 +58,14 @@ export const SPECIES = {
     icon: '🐠',
     diet: ['flakes', 'pellets', 'algae'],
     colorClass: 'gd',
+    accentMap: { '°': 'se', '}': 'gf', '{': 'gf', '´': 'gf', '`': 'gf', ',': 'gf' },
     metabolism: 1.0,
-    desperationThreshold: 0.16, // Only desperate when starving hard, and only as Elder
+    desperationThreshold: 0.16,
     minHuntStage: 2,
     swimmingStyle: 'cruise',
+    canPlayBubbles: true,
+    canPlayTag: true,
+    isCurious: true,
     baseSpeed: 0.27,
     burstSpeed: 0.48,
     depthRange: [0.15, 0.84],
@@ -137,8 +144,8 @@ export const SPECIES = {
     icon: '🪼',
     diet: ['minnows', 'pellets'],
     colorClass: 'j',
-    metabolism: 1.0, // Matches POC's 24h full-to-empty decay
-    desperationThreshold: 0.28, // Hunts smaller fish when hunger drops below 28% and no food available
+    metabolism: 1.0,
+    desperationThreshold: 0.28,
     minHuntStage: 0,
     swimmingStyle: 'jellyfish',
     baseSpeed: 0.58,
@@ -155,7 +162,7 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 25, // Exact POC capacity
+        maxHunger: 25,
         growthBaseSec: 12 * 3600,
         halfW: 9,
         halfH: 6,
@@ -178,10 +185,12 @@ export const SPECIES = {
     icon: '🐡',
     diet: ['algae', 'pellets', 'flakes'],
     colorClass: 'cf',
+    accentMap: { '°': 'se', '~': 'cw', '=': 'cw', '{': 'cw', '}': 'cw' },
     metabolism: 0.85,
-    desperationThreshold: 0, // Bottom scavenger, never hunts live fish
+    desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'bottom',
+    canRest: true,
     baseSpeed: 0.24,
     burstSpeed: 0.44,
     depthRange: [0.76, 0.96],
@@ -256,8 +265,9 @@ export const SPECIES = {
     icon: '🦈',
     diet: ['pellets', 'minnows'],
     colorClass: 'sh',
+    accentMap: { '°': 'se', '/': 'se', '\\': 'se' },
     metabolism: 1.15,
-    desperationThreshold: 0.30, // Primary predator if neglected
+    desperationThreshold: 0.30,
     minHuntStage: 0,
     swimmingStyle: 'cruise',
     baseSpeed: 0.38,
@@ -347,6 +357,299 @@ export const SPECIES = {
       },
     ],
   },
-};
 
-export const SPECIES_LIST = Object.values(SPECIES);
+  seahorse: {
+    id: 'seahorse',
+    name: 'Seahorse',
+    icon: '🐴',
+    extra: true,
+    diet: ['flakes'],
+    colorClass: 'shs',
+    accentMap: { '°': 'se', ',': 'cr', '>': 'gf', '<': 'gf' },
+    metabolism: 0.85,
+    desperationThreshold: 0,
+    minHuntStage: 99,
+    swimmingStyle: 'seahorse',
+    canPlayTag: true,
+    canRest: true,
+    baseSpeed: 0.16,
+    burstSpeed: 0.34,
+    depthRange: [0.42, 0.88],
+    stages: [
+      {
+        sizeTier: 1,
+        maxHunger: 16,
+        growthBaseSec: 4 * 3600,
+        halfW: 2,
+        halfH: 1,
+        right: [
+          ' °>',
+          '(  ',
+        ],
+        left: [
+          '<° ',
+          '  )',
+        ],
+        deadRight: [
+          ' x>',
+          '(  ',
+        ],
+        deadLeft: [
+          '<x ',
+          '  )',
+        ],
+      },
+      {
+        sizeTier: 1,
+        maxHunger: 22,
+        growthBaseSec: 9 * 3600,
+        halfW: 2,
+        halfH: 2,
+        right: [
+          ',°> ',
+          ' (  ',
+          " ') ",
+        ],
+        left: [
+          ' <°,',
+          '  ) ',
+          " (' ",
+        ],
+        deadRight: [
+          ',x> ',
+          ' (  ',
+          " ') ",
+        ],
+        deadLeft: [
+          ' <x,',
+          '  ) ',
+          " (' ",
+        ],
+      },
+      {
+        sizeTier: 2,
+        maxHunger: 28,
+        growthBaseSec: Infinity,
+        halfW: 3,
+        halfH: 2,
+        right: [
+          ',-°> ',
+          ' (   ',
+          ' `)  ',
+          ' (_  ',
+        ],
+        left: [
+          ' <°-,',
+          '   ) ',
+          '  (´ ',
+          '  _) ',
+        ],
+        deadRight: [
+          ',-x> ',
+          ' (   ',
+          ' `)  ',
+          ' (_  ',
+        ],
+        deadLeft: [
+          ' <x-,',
+          '   ) ',
+          '  (´ ',
+          '  _) ',
+        ],
+      },
+    ],
+  },
+
+  crab: {
+    id: 'crab',
+    name: 'Hermit Crab',
+    icon: '🦀',
+    extra: true,
+    diet: ['algae', 'flakes', 'pellets'],
+    colorClass: 'cr',
+    accentMap: { 'o': 'se', '@': 'gd', 'V': 'gd', 'v': 'gd' },
+    metabolism: 0.80,
+    desperationThreshold: 0,
+    minHuntStage: 99,
+    swimmingStyle: 'crab',
+    canRest: true,
+    baseSpeed: 0.17,
+    burstSpeed: 0.34,
+    depthRange: [0.88, 0.98],
+    stages: [
+      {
+        sizeTier: 1,
+        maxHunger: 18,
+        growthBaseSec: 4.5 * 3600,
+        halfW: 3,
+        halfH: 1,
+        right: ['v(o)v'],
+        left: ['v(o)v'],
+        deadRight: ['v(x)v'],
+        deadLeft: ['v(x)v'],
+      },
+      {
+        sizeTier: 2,
+        maxHunger: 24,
+        growthBaseSec: 10 * 3600,
+        halfW: 4,
+        halfH: 1,
+        right: [
+          '  _._  ',
+          'V(o_o)V',
+        ],
+        left: [
+          '  _._  ',
+          'V(o_o)V',
+        ],
+        deadRight: [
+          '  _._  ',
+          'V(x_x)V',
+        ],
+        deadLeft: [
+          '  _._  ',
+          'V(x_x)V',
+        ],
+      },
+      {
+        sizeTier: 2,
+        maxHunger: 32,
+        growthBaseSec: Infinity,
+        halfW: 5,
+        halfH: 2,
+        right: [
+          '  _.-._  ',
+          ' / @@@ \\ ',
+          'V(o___o)V',
+        ],
+        left: [
+          '  _.-._  ',
+          ' / @@@ \\ ',
+          'V(o___o)V',
+        ],
+        deadRight: [
+          '  _.-._  ',
+          ' / @@@ \\ ',
+          'V(x___x)V',
+        ],
+        deadLeft: [
+          '  _.-._  ',
+          ' / @@@ \\ ',
+          'V(x___x)V',
+        ],
+      },
+    ],
+  },
+
+  manta: {
+    id: 'manta',
+    name: 'Manta Ray',
+    icon: '🪁',
+    extra: true,
+    diet: ['flakes', 'minnows'],
+    colorClass: 'mr',
+    accentMap: { '°': 'se', '^': 'g', 'v': 'g', "'": 'g' },
+    metabolism: 0.90,
+    desperationThreshold: 0, // Gentle gliding giant, peaceful
+    minHuntStage: 99,
+    swimmingStyle: 'manta',
+    baseSpeed: 0.22,
+    burstSpeed: 0.42,
+    depthRange: [0.16, 0.72],
+    stages: [
+      {
+        sizeTier: 2,
+        maxHunger: 24,
+        growthBaseSec: 6 * 3600,
+        halfW: 4,
+        halfH: 1,
+        framesRight: [
+          ['/^°^\\'],
+          ['\\_°_/'],
+        ],
+        framesLeft: [
+          ['/^°^\\'],
+          ['\\_°_/'],
+        ],
+        deadRight: ['\\_x_/'],
+        deadLeft: ['\\_x_/'],
+      },
+      {
+        sizeTier: 3,
+        maxHunger: 34,
+        growthBaseSec: 14 * 3600,
+        halfW: 6,
+        halfH: 2,
+        framesRight: [
+          [
+            '  _.-^-._  ',
+            ' /   °   \\ ',
+          ],
+          [
+            ' \\  _°_  / ',
+            '  `--v--´  ',
+          ],
+        ],
+        framesLeft: [
+          [
+            '  _.-^-._  ',
+            ' /   °   \\ ',
+          ],
+          [
+            ' \\  _°_  / ',
+            '  `--v--´  ',
+          ],
+        ],
+        deadRight: [
+          ' \\  _x_  / ',
+          '  `--v--´  ',
+        ],
+        deadLeft: [
+          ' \\  _x_  / ',
+          '  `--v--´  ',
+        ],
+      },
+      {
+        sizeTier: 4,
+        maxHunger: 46,
+        growthBaseSec: Infinity,
+        halfW: 10,
+        halfH: 2,
+        framesRight: [
+          [
+            '   _..--^--.._   ',
+            " .'   °   °   '. ",
+            '/   `--._.--´   \\',
+          ],
+          [
+            '\\   _..---.._   /',
+            " '._  °   °  _.' ",
+            '    `--.v.--´    ',
+          ],
+        ],
+        framesLeft: [
+          [
+            '   _..--^--.._   ',
+            " .'   °   °   '. ",
+            '/   `--._.--´   \\',
+          ],
+          [
+            '\\   _..---.._   /',
+            " '._  °   °  _.' ",
+            '    `--.v.--´    ',
+          ],
+        ],
+        deadRight: [
+          '\\   _..---.._   /',
+          " '._  x   x  _.' ",
+          '    `--.v.--´    ',
+        ],
+        deadLeft: [
+          '\\   _..---.._   /',
+          " '._  x   x  _.' ",
+          '    `--.v.--´    ',
+        ],
+      },
+    ],
+  },
+};

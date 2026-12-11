@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG, DEFAULT_FEATURES } from './config.js';
 import { SPECIES } from './species.js';
 import {
   FOOD_TYPES,
@@ -13,6 +13,7 @@ import {
   getStageDef,
   updateCreatureBiology,
   updateCreatureMotionAndAI,
+  updateNaturalBreeding,
 } from './creature.js';
 
 export class Tank {
@@ -22,31 +23,64 @@ export class Tank {
     this.creatures = [];
     this.foods = [];
     this.bubbles = [];
+    this.effects = []; // Ephemeral visual micro-particles (ripples, pops, hearts, stars)
     this.seaweeds = [];
     this.decor = [];
     this.elapsedSec = 0;
-    this.lastTimestamp = Date.now();
     this.speed = CONFIG.DEFAULT_SPEED;
-    this.cycleOffsetHours = 0; // Ongoing auto-cycle offset in hours
+    this.cycleOffsetHours = 0;
     this.selectedCreatureId = null;
+    this.features = { ...DEFAULT_FEATURES };
+    this.audio = null;
+
+    // Interactive cursor & newcomer curiosity state
+    this.cursorX = -100;
+    this.cursorY = -100;
+    this.cursorActiveUntil = 0;
+    this.recentNewcomerId = null;
+    this.recentNewcomerTimer = 0;
 
     this.rebuildScenery();
+  }
+
+  setAudio(audioController) {
+    this.audio = audioController;
+  }
+
+  isFeatureEnabled(key) {
+    return Boolean(this.features[key]);
+  }
+
+  setFeature(key, enabled) {
+    if (!(key in DEFAULT_FEATURES)) return;
+    this.features[key] = Boolean(enabled);
+    if (key === 'ambientAudio' && this.audio) {
+      this.audio.setEnabled(this.features[key]);
+    }
+  }
+
+  resetFeaturesToDefaults() {
+    this.features = { ...DEFAULT_FEATURES };
+    if (this.audio) {
+      this.audio.setEnabled(this.features.ambientAudio);
+    }
   }
 
   initStarterEcosystem() {
     this.creatures = [];
     this.foods = [];
     this.bubbles = [];
+    this.effects = [];
     this.elapsedSec = 0;
-    this.lastTimestamp = Date.now();
     this.selectedCreatureId = null;
+    this.recentNewcomerId = null;
+    this.recentNewcomerTimer = 0;
 
-    // Preserve the iconic POC jellyfish (Adult) plus a lively starter mix
-    this.addCreature('jellyfish', { stage: 1, name: 'Aurelia', x: this.cols * 0.5, y: this.rows * 0.42 });
-    this.addCreature('guppy', { stage: 0, name: 'Pip', x: this.cols * 0.28, y: this.rows * 0.35 });
-    this.addCreature('guppy', { stage: 0, name: 'Lumi', x: this.cols * 0.33, y: this.rows * 0.40 });
-    this.addCreature('goldfish', { stage: 0, name: 'Sunny', x: this.cols * 0.72, y: this.rows * 0.46 });
-    this.addCreature('catfish', { stage: 0, name: 'Whiskers', x: this.cols * 0.45, y: this.rows - 3.5 });
+    this.addCreature('jellyfish', { stage: 1, name: 'Aurelia', x: this.cols * 0.5, y: this.rows * 0.42, silent: true });
+    this.addCreature('guppy', { stage: 0, name: 'Pip', x: this.cols * 0.28, y: this.rows * 0.35, silent: true });
+    this.addCreature('guppy', { stage: 0, name: 'Lumi', x: this.cols * 0.33, y: this.rows * 0.40, silent: true });
+    this.addCreature('goldfish', { stage: 0, name: 'Sunny', x: this.cols * 0.72, y: this.rows * 0.46, silent: true });
+    this.addCreature('catfish', { stage: 0, name: 'Whiskers', x: this.cols * 0.45, y: this.rows - 3.5, silent: true });
   }
 
   rebuildScenery() {
@@ -79,9 +113,9 @@ export class Tank {
 
     for (const c of this.creatures) {
       c.x = Math.max(4, Math.min(cols - 5, c.x * scaleX));
-      c.y = Math.max(3, Math.min(rows - 3, c.y * scaleY));
+      c.y = Math.max(3, Math.min(rows - 2.2, c.y * scaleY));
       c.targetX = Math.max(4, Math.min(cols - 5, c.targetX * scaleX));
-      c.targetY = Math.max(3, Math.min(rows - 3, c.targetY * scaleY));
+      c.targetY = Math.max(3, Math.min(rows - 2.2, c.targetY * scaleY));
     }
 
     for (const f of this.foods) {
@@ -91,10 +125,11 @@ export class Tank {
       } else {
         f.x = Math.max(2, Math.min(cols - 3, f.x * scaleX));
       }
-      f.y = Math.max(2, Math.min(rows - 2.2, f.y * scaleY));
+      f.y = f.type === 'algae' && f.settled ? rows - 2.1 : Math.max(2, Math.min(rows - 2.2, f.y * scaleY));
     }
 
     this.bubbles = this.bubbles.filter((b) => b.x >= 1 && b.x < cols - 1 && b.y >= 1 && b.y < rows - 1);
+    this.effects = this.effects.filter((ef) => ef.x >= 1 && ef.x < cols - 1 && ef.y >= 1 && ef.y < rows - 1);
     this.rebuildScenery();
   }
 
@@ -107,7 +142,20 @@ export class Tank {
     for (let i = 0; i < 3; i++) {
       this.spawnBubble(creature.x + (Math.random() - 0.5) * 3, creature.y);
     }
+    if (!opts.silent) {
+      this.recentNewcomerId = creature.id;
+      this.recentNewcomerTimer = 140; // ~7 seconds of curiosity from existing fish
+    }
     return creature;
+  }
+
+  renameCreature(id, newName) {
+    const c = this.creatures.find((cr) => cr.id === id);
+    if (!c) return false;
+    const trimmed = String(newName || '').trim().slice(0, 22);
+    if (!trimmed) return false;
+    c.name = trimmed;
+    return true;
   }
 
   removeCreatureById(id) {
@@ -116,6 +164,10 @@ export class Tank {
       this.creatures.splice(idx, 1);
       if (this.selectedCreatureId === id) {
         this.selectedCreatureId = null;
+      }
+      if (this.recentNewcomerId === id) {
+        this.recentNewcomerId = null;
+        this.recentNewcomerTimer = 0;
       }
       return true;
     }
@@ -133,7 +185,6 @@ export class Tank {
 
   dropFood(typeId, x, y, opts = {}) {
     if (this.foods.length >= CONFIG.MAX_FOODS) {
-      // Prefer evicting an expiring food item over persistent minnows/algae
       const expIdx = this.foods.findIndex((item) => FOOD_TYPES[item.type]?.expires);
       if (expIdx >= 0) {
         this.foods.splice(expIdx, 1);
@@ -153,7 +204,6 @@ export class Tank {
     return f;
   }
 
-  // Smart food placement based on food physics & current creature positions
   addSmartFood(typeId) {
     const alive = this.creatures.filter((c) => c.alive);
     const eaters = alive
@@ -163,8 +213,11 @@ export class Tank {
     const clampX = (val) => Math.max(5, Math.min(this.cols - 6, val));
     const clampY = (val) => Math.max(2, Math.min(this.rows - 2.4, val));
 
+    if (this.audio && this.isFeatureEnabled('ambientAudio')) {
+      this.audio.playBubble(1.1);
+    }
+
     if (typeId === 'flakes') {
-      // Sprinkle a pinch of 3 flakes near the water surface above hungry surface feeders
       const target = eaters[0];
       const baseX = target
         ? clampX(target.x + (Math.random() - 0.5) * 12)
@@ -178,7 +231,6 @@ export class Tank {
     }
 
     if (typeId === 'pellets') {
-      // Drop 2 meat pellets near the top-upper water ahead of hungry carnivores/omnivores
       const target = eaters[0];
       const baseX = target
         ? clampX(target.x + target.dir * 5 + (Math.random() - 0.5) * 8)
@@ -192,8 +244,7 @@ export class Tank {
     }
 
     if (typeId === 'algae') {
-      // Drop 2 algae wafers from upper-mid water so they sink toward bottom feeders or open sand
-      const bottomEaters = eaters.filter((c) => c.speciesId === 'catfish');
+      const bottomEaters = eaters.filter((c) => c.speciesId === 'catfish' || c.speciesId === 'crab');
       const target = bottomEaters[0] || eaters[0];
       const baseX = target
         ? clampX(target.x + (Math.random() - 0.5) * 14)
@@ -207,7 +258,6 @@ export class Tank {
     }
 
     if (typeId === 'minnows') {
-      // Calculate safe open mid-water targets away from predators, then swim in from the nearest side edge
       const predators = alive.filter(
         (c) => c.speciesId === 'jellyfish' || c.speciesId === 'shark' || getSizeTier(c) >= 3,
       );
@@ -252,13 +302,43 @@ export class Tank {
     this.dropFood(typeId, this.cols * 0.5, 3);
   }
 
+  setCursorPosition(gx, gy) {
+    if (!this.isFeatureEnabled('cursorInteraction')) return;
+    const moved = Math.hypot(gx - this.cursorX, gy - this.cursorY);
+    this.cursorX = gx;
+    this.cursorY = gy;
+    this.cursorActiveUntil = Date.now() + 900;
+
+    if (moved > 2.2 && gy >= 1.5 && gy <= this.rows - 2.2) {
+      this.spawnEffect(gx, gy, Math.random() < 0.5 ? '~' : '·', 'wv', 10);
+    }
+  }
+
+  clearCursor() {
+    this.cursorActiveUntil = 0;
+  }
+
+  isCursorActive() {
+    return Date.now() < this.cursorActiveUntil;
+  }
+
   spawnBubble(x, y) {
     if (this.bubbles.length >= CONFIG.MAX_BUBBLES) return;
     this.bubbles.push({ x, y });
   }
 
-  // Kept as no-op for clean internal hook compatibility
-  logEvent() {}
+  spawnEffect(x, y, ch, cls, life = 14) {
+    if (this.effects.length >= CONFIG.MAX_EFFECTS) {
+      this.effects.shift();
+    }
+    this.effects.push({ x, y, ch, cls, life });
+  }
+
+  onBubblePop() {
+    if (this.audio && this.isFeatureEnabled('ambientAudio')) {
+      this.audio.playBubble(1.35);
+    }
+  }
 
   getEffectiveHour(date = new Date()) {
     const localHour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
@@ -277,7 +357,6 @@ export class Tank {
     const hour = this.getEffectiveHour(date);
     if (theme === 'day') return { theme: 'night', label: 'Night', targetHour: 22 };
     if (theme === 'night') return { theme: 'day', label: 'Day', targetHour: 11 };
-    // During twilight: dawn transitions to Day, dusk transitions to Night
     if (hour < 12) return { theme: 'day', label: 'Day', targetHour: 11 };
     return { theme: 'night', label: 'Night', targetHour: 22 };
   }
@@ -298,6 +377,11 @@ export class Tank {
       this.elapsedSec += simDt;
     }
 
+    if (this.recentNewcomerTimer > 0) {
+      this.recentNewcomerTimer -= 1;
+      if (this.recentNewcomerTimer <= 0) this.recentNewcomerId = null;
+    }
+
     const motionScale = this.speed <= 1 ? 1 : 1 + Math.log10(this.speed) * 0.45;
 
     updateFoods(this, simDt, tickCount);
@@ -306,11 +390,23 @@ export class Tank {
       updateCreatureBiology(c, simDt, this);
     }
 
+    updateNaturalBreeding(this, simDt);
+
     for (const c of [...this.creatures]) {
       if (!this.creatures.includes(c)) continue;
       updateCreatureMotionAndAI(c, motionScale, tickCount, this);
     }
 
+    // Air-stone rock bubbler stream (when livingAtmosphere enabled)
+    if (this.isFeatureEnabled('livingAtmosphere') && this.decor.length > 0 && tickCount % 9 === 0) {
+      const rock = this.decor.find((d) => d.kind === 'rock') || this.decor[0];
+      this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3);
+      if (this.audio && this.isFeatureEnabled('ambientAudio') && Math.random() < 0.08) {
+        this.audio.playBubble(0.85);
+      }
+    }
+
+    // Ambient floor bubbles
     if (Math.random() < Math.min(0.18, 0.06 + this.cols / 1400)) {
       this.spawnBubble(2 + Math.floor(Math.random() * (this.cols - 4)), this.rows - 2);
     }
@@ -319,6 +415,18 @@ export class Tank {
       b.x += Math.sin(tickCount * 0.18 + b.y) * 0.12;
       return b.y >= 1.2;
     });
+
+    // Update ephemeral visual micro-effects
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const ef = this.effects[i];
+      ef.life -= 1;
+      if (ef.ch === '♥' || ef.ch === '★') {
+        ef.y -= 0.06;
+      }
+      if (ef.life <= 0) {
+        this.effects.splice(i, 1);
+      }
+    }
   }
 
   simulateOffline(elapsedRealSec) {
@@ -344,7 +452,8 @@ export class Tank {
           const foodIdx = this.foods.findIndex((f) => sp.diet.includes(f.type));
           if (foodIdx >= 0) {
             const f = this.foods.splice(foodIdx, 1)[0];
-            c.hunger = Math.min(st.maxHunger, c.hunger + (f.type === 'minnows' ? 4 : 3));
+            const foodDef = FOOD_TYPES[f.type];
+            c.hunger = Math.min(st.maxHunger, c.hunger + (foodDef ? foodDef.nutrition : 2.5));
           }
         }
       }
@@ -360,11 +469,13 @@ export class Tank {
         if (f.type === 'algae') {
           f.settled = true;
           f.y = this.rows - 2.1;
-          f.spreadAgeSec += dt;
-          if (f.spreadAgeSec >= f.nextSpreadSec) {
-            f.spreadAgeSec = 0;
-            f.nextSpreadSec = rollAlgaeSpreadSec();
-            tryReproduceAlgae(f, this);
+          if (this.isFeatureEnabled('algaeReproduction')) {
+            f.spreadAgeSec += dt;
+            if (f.spreadAgeSec >= f.nextSpreadSec) {
+              f.spreadAgeSec = 0;
+              f.nextSpreadSec = rollAlgaeSpreadSec();
+              tryReproduceAlgae(f, this);
+            }
           }
         }
       }
@@ -372,6 +483,8 @@ export class Tank {
       for (const c of [...this.creatures]) {
         updateCreatureBiology(c, dt, this);
       }
+
+      updateNaturalBreeding(this, dt);
 
       for (const hunter of [...this.creatures]) {
         if (!hunter.alive || !this.creatures.includes(hunter)) continue;
@@ -416,40 +529,45 @@ export class Tank {
 
   toJSON() {
     return {
-      version: 2,
+      version: 3,
       savedAt: Date.now(),
+      savedCols: this.cols,
+      savedRows: this.rows,
       elapsedSec: +this.elapsedSec.toFixed(1),
       speed: this.speed,
       cycleOffsetHours: +this.cycleOffsetHours.toFixed(4),
       selectedCreatureId: this.selectedCreatureId,
+      features: { ...this.features },
       creatures: this.creatures.map((c) => ({
         id: c.id,
         name: c.name,
         speciesId: c.speciesId,
+        trait: c.trait,
         stage: c.stage,
-        x: +c.x.toFixed(2),
-        y: +c.y.toFixed(2),
+        xNorm: +(c.x / Math.max(1, this.cols)).toFixed(4),
+        yNorm: +(c.y / Math.max(1, this.rows)).toFixed(4),
         dir: c.dir,
         hunger: +c.hunger.toFixed(4),
         ageSec: +c.ageSec.toFixed(1),
         stageAgeSec: +c.stageAgeSec.toFixed(1),
         nextStageSec: Number.isFinite(c.nextStageSec) ? c.nextStageSec : null,
+        breedCooldownSec: +c.breedCooldownSec.toFixed(1),
         alive: c.alive,
         eatenCount: c.eatenCount,
         causeOfDeath: c.causeOfDeath,
       })),
       foods: this.foods.map((f) => ({
         type: f.type,
-        x: +f.x.toFixed(2),
-        y: +f.y.toFixed(2),
+        xNorm: +(f.x / Math.max(1, this.cols)).toFixed(4),
+        yNorm: +(f.y / Math.max(1, this.rows)).toFixed(4),
         dir: f.dir,
         ageSec: +f.ageSec.toFixed(1),
         settled: f.settled,
         spreadAgeSec: +f.spreadAgeSec.toFixed(1),
         nextSpreadSec: Number.isFinite(f.nextSpreadSec) ? f.nextSpreadSec : null,
         entering: f.entering,
-        entryTargetX: +f.entryTargetX.toFixed(2),
-        entryTargetY: +f.entryTargetY.toFixed(2),
+        entryTargetXNorm: +(f.entryTargetX / Math.max(1, this.cols)).toFixed(4),
+        entryTargetYNorm: +(f.entryTargetY / Math.max(1, this.rows)).toFixed(4),
       })),
     };
   }
@@ -458,31 +576,68 @@ export class Tank {
     if (!data || typeof data !== 'object' || !Array.isArray(data.creatures)) {
       return false;
     }
+
     this.elapsedSec = Number.isFinite(data.elapsedSec) ? Math.max(0, data.elapsedSec) : 0;
     this.speed = CONFIG.SPEEDS.includes(data.speed) ? data.speed : CONFIG.DEFAULT_SPEED;
     this.cycleOffsetHours = Number.isFinite(data.cycleOffsetHours) ? data.cycleOffsetHours : 0;
     this.selectedCreatureId = data.selectedCreatureId || null;
 
-    this.creatures = data.creatures
-      .filter((raw) => raw && SPECIES[raw.speciesId])
-      .slice(0, CONFIG.MAX_CREATURES)
-      .map((raw) =>
-        createCreature(raw.speciesId, this, {
-          id: raw.id,
-          name: raw.name,
-          stage: raw.stage,
-          x: Math.max(4, Math.min(this.cols - 5, Number.isFinite(raw.x) ? raw.x : this.cols * 0.5)),
-          y: Math.max(3, Math.min(this.rows - 3, Number.isFinite(raw.y) ? raw.y : this.rows * 0.5)),
-          hunger: Number.isFinite(raw.hunger) ? raw.hunger : undefined,
-          ageSec: Number.isFinite(raw.ageSec) ? Math.max(0, raw.ageSec) : 0,
-          stageAgeSec: Number.isFinite(raw.stageAgeSec) ? Math.max(0, raw.stageAgeSec) : 0,
-          nextStageSec: raw.nextStageSec === null ? Infinity : raw.nextStageSec,
-          alive: raw.alive !== false,
-          eatenCount: raw.eatenCount || 0,
-          causeOfDeath: raw.causeOfDeath || null,
-          silent: true,
-        }),
-      );
+    // Merge saved feature flags with defaults cleanly
+    this.features = { ...DEFAULT_FEATURES };
+    if (data.features && typeof data.features === 'object') {
+      for (const key of Object.keys(DEFAULT_FEATURES)) {
+        if (typeof data.features[key] === 'boolean') {
+          this.features[key] = data.features[key];
+        }
+      }
+    }
+    // Never auto-start audio on page load without user interaction
+    this.features.ambientAudio = false;
+
+    const resolveX = (raw, minPad, maxPad) => {
+      if (Number.isFinite(raw.xNorm)) {
+        return Math.max(minPad, Math.min(this.cols - maxPad, raw.xNorm * this.cols));
+      }
+      if (Number.isFinite(raw.x)) {
+        const scale = Number.isFinite(data.savedCols) && data.savedCols > 0 ? this.cols / data.savedCols : 1;
+        return Math.max(minPad, Math.min(this.cols - maxPad, raw.x * scale));
+      }
+      return this.cols * 0.5;
+    };
+
+    const resolveY = (raw, minPad, maxPad) => {
+      if (Number.isFinite(raw.yNorm)) {
+        return Math.max(minPad, Math.min(this.rows - maxPad, raw.yNorm * this.rows));
+      }
+      if (Number.isFinite(raw.y)) {
+        const scale = Number.isFinite(data.savedRows) && data.savedRows > 0 ? this.rows / data.savedRows : 1;
+        return Math.max(minPad, Math.min(this.rows - maxPad, raw.y * scale));
+      }
+      return this.rows * 0.5;
+    };
+
+    this.creatures = [];
+    for (const raw of data.creatures) {
+      if (!raw || !SPECIES[raw.speciesId] || this.creatures.length >= CONFIG.MAX_CREATURES) continue;
+      const c = createCreature(raw.speciesId, this, {
+        id: raw.id,
+        name: raw.name,
+        trait: raw.trait,
+        stage: raw.stage,
+        x: resolveX(raw, 4, 5),
+        y: resolveY(raw, 3, 2.3),
+        dir: raw.dir === -1 ? -1 : raw.dir === 1 ? 1 : undefined,
+        hunger: Number.isFinite(raw.hunger) ? raw.hunger : undefined,
+        ageSec: Number.isFinite(raw.ageSec) ? Math.max(0, raw.ageSec) : 0,
+        stageAgeSec: Number.isFinite(raw.stageAgeSec) ? Math.max(0, raw.stageAgeSec) : 0,
+        nextStageSec: raw.nextStageSec === null ? Infinity : raw.nextStageSec,
+        breedCooldownSec: Number.isFinite(raw.breedCooldownSec) ? Math.max(0, raw.breedCooldownSec) : undefined,
+        alive: raw.alive !== false,
+        eatenCount: raw.eatenCount || 0,
+        causeOfDeath: raw.causeOfDeath || null,
+      });
+      this.creatures.push(c);
+    }
 
     this.foods = Array.isArray(data.foods)
       ? data.foods
@@ -490,10 +645,17 @@ export class Tank {
           .slice(0, CONFIG.MAX_FOODS)
           .map((raw) => {
             const entering = Boolean(raw.entering);
-            const fx = entering && Number.isFinite(raw.x)
-              ? raw.x
-              : Math.max(3, Math.min(this.cols - 4, Number.isFinite(raw.x) ? raw.x : this.cols * 0.5));
-            const fy = Math.max(2, Math.min(this.rows - 2.3, Number.isFinite(raw.y) ? raw.y : 5));
+            const fx = entering
+              ? (Number.isFinite(raw.xNorm) ? raw.xNorm * this.cols : (Number.isFinite(raw.x) ? raw.x : 0))
+              : resolveX(raw, 3, 4);
+            const fy = raw.type === 'algae' && raw.settled ? this.rows - 2.1 : resolveY(raw, 2, 2.3);
+            const tx = Number.isFinite(raw.entryTargetXNorm)
+              ? Math.max(5, Math.min(this.cols - 6, raw.entryTargetXNorm * this.cols))
+              : (Number.isFinite(raw.entryTargetX) ? raw.entryTargetX : fx);
+            const ty = Number.isFinite(raw.entryTargetYNorm)
+              ? Math.max(2.5, Math.min(this.rows - 2.3, raw.entryTargetYNorm * this.rows))
+              : (Number.isFinite(raw.entryTargetY) ? raw.entryTargetY : fy);
+
             return createFood(raw.type, fx, fy, this.cols, {
               dir: raw.dir === -1 ? -1 : 1,
               ageSec: Number.isFinite(raw.ageSec) ? raw.ageSec : 0,
@@ -501,8 +663,8 @@ export class Tank {
               spreadAgeSec: Number.isFinite(raw.spreadAgeSec) ? raw.spreadAgeSec : 0,
               nextSpreadSec: Number.isFinite(raw.nextSpreadSec) ? raw.nextSpreadSec : undefined,
               entering,
-              entryTargetX: Number.isFinite(raw.entryTargetX) ? raw.entryTargetX : fx,
-              entryTargetY: Number.isFinite(raw.entryTargetY) ? raw.entryTargetY : fy,
+              entryTargetX: tx,
+              entryTargetY: ty,
             });
           })
       : [];
@@ -514,7 +676,6 @@ export class Tank {
       }
     }
 
-    this.lastTimestamp = Date.now();
     return true;
   }
 }

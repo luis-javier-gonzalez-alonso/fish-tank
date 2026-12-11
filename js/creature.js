@@ -1,4 +1,4 @@
-import { CONFIG, CREATURE_NAMES, STAGE_NAMES } from './config.js';
+import { CONFIG, CREATURE_NAMES, TRAITS } from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_TYPES } from './foods.js';
 
@@ -33,6 +33,11 @@ function pickName(speciesId, existingNames) {
   return `${base} ${suffix}`;
 }
 
+function pickTrait(optsTrait) {
+  if (optsTrait && TRAITS.includes(optsTrait)) return optsTrait;
+  return TRAITS[Math.floor(Math.random() * TRAITS.length)];
+}
+
 export function createCreature(speciesId, tank, opts = {}) {
   const sp = SPECIES[speciesId] || SPECIES.guppy;
   const stage = Math.max(0, Math.min(sp.stages.length - 1, opts.stage ?? 0));
@@ -40,25 +45,27 @@ export function createCreature(speciesId, tank, opts = {}) {
   const existingNames = new Set((tank.creatures || []).map((c) => c.name));
 
   const minY = Math.max(3, Math.floor(tank.rows * sp.depthRange[0]));
-  const maxY = Math.min(tank.rows - 3, Math.floor(tank.rows * sp.depthRange[1]));
+  const maxY = Math.min(tank.rows - 2.3, Math.floor(tank.rows * sp.depthRange[1]));
   const x = opts.x ?? (10 + Math.random() * Math.max(10, tank.cols - 20));
-  const y = opts.y ?? (minY + Math.random() * Math.max(2, maxY - minY));
+  const y = opts.y ?? (minY + Math.random() * Math.max(1.5, maxY - minY));
   const initialHunger = opts.hunger ?? stageDef.maxHunger * (0.62 + Math.random() * 0.22);
 
   return {
     id: opts.id || `cr_${Date.now().toString(36)}_${nextCreatureSeq++}`,
     name: opts.name || pickName(sp.id, existingNames),
     speciesId: sp.id,
+    trait: pickTrait(opts.trait),
     stage,
     x,
     y,
     vx: 0,
     vy: 0,
-    dir: Math.random() < 0.5 ? -1 : 1,
+    dir: opts.dir === -1 || opts.dir === 1 ? opts.dir : (Math.random() < 0.5 ? -1 : 1),
     hunger: Math.max(0, Math.min(stageDef.maxHunger, initialHunger)),
     ageSec: opts.ageSec ?? 0,
     stageAgeSec: opts.stageAgeSec ?? 0,
     nextStageSec: opts.nextStageSec ?? rollNextStageSec(sp.id, stage),
+    breedCooldownSec: opts.breedCooldownSec ?? CONFIG.BREED_COOLDOWN_SEC * 0.35,
     alive: opts.alive ?? true,
     pulseTimer: 0,
     decisionTimer: Math.floor(Math.random() * 24),
@@ -69,16 +76,29 @@ export function createCreature(speciesId, tank, opts = {}) {
     wasHunting: false,
     eatenCount: opts.eatenCount ?? 0,
     causeOfDeath: opts.causeOfDeath ?? null,
+    // Interactive & social runtime state
+    playTimer: 0,
+    playPartnerId: null,
+    restTimer: 0,
+    resonating: false,
+    emote: null,
+    emoteTimer: 0,
   };
+}
+
+function getEffectiveTrait(c, tank) {
+  return tank.isFeatureEnabled('personalities') ? c.trait : null;
 }
 
 function getBoundsForCreature(c, tank) {
   const st = getStageDef(c);
   const padX = Math.max(4, st.halfW + 1);
-  const minY = c.speciesId === 'jellyfish' ? Math.max(4.5, st.halfH) : Math.max(2.5, st.halfH + 1);
+  const spriteRows = st.right ? st.right.length : (st.framesRight ? st.framesRight[0].length : 1);
+  const bottomOffset = Math.floor((spriteRows - 1) / 2);
+  const minY = c.speciesId === 'jellyfish' ? Math.max(4.5, st.halfH) : Math.max(2.5, bottomOffset + 1.2);
   const maxY = c.speciesId === 'jellyfish'
     ? Math.max(minY + 1, tank.rows - (c.stage === 0 ? 4.5 : 5.5))
-    : Math.max(minY + 1, tank.rows - 2.3);
+    : Math.max(minY + 1, tank.rows - 2 - bottomOffset);
   return {
     minX: padX,
     maxX: Math.max(padX + 1, tank.cols - padX - 1),
@@ -91,9 +111,9 @@ function isPreferredFood(c, food, tank) {
   if (food.entering) return false;
   const sp = SPECIES[c.speciesId];
   if (!sp.diet.includes(food.type)) return false;
-  // Catfish prefers algae wafers anywhere or other foods once they sink to the lower tank
-  if (c.speciesId === 'catfish' && food.type !== 'algae') {
-    return food.settled || food.y >= tank.rows * 0.65;
+  // Bottom scavengers prefer algae anywhere, or other foods once near the lower tank
+  if ((c.speciesId === 'catfish' || c.speciesId === 'crab') && food.type !== 'algae') {
+    return food.settled || food.y >= tank.rows * 0.68;
   }
   return true;
 }
@@ -111,6 +131,11 @@ function pulseJellyfish(c, gx, gy, power, tank) {
   }
 }
 
+export function setCreatureEmote(c, symbol, ticks = 28) {
+  c.emote = symbol;
+  c.emoteTimer = ticks;
+}
+
 export function updateCreatureBiology(c, dt, tank) {
   if (!c.alive || dt <= 0) return;
 
@@ -118,8 +143,11 @@ export function updateCreatureBiology(c, dt, tank) {
   const st = getStageDef(c);
 
   c.ageSec += dt;
+  if (c.breedCooldownSec > 0) {
+    c.breedCooldownSec = Math.max(0, c.breedCooldownSec - dt);
+  }
 
-  // Hunger decay (normalized so metabolism 1.0 drains 100% in BASE_HUNGER_DRAIN_SECONDS)
+  // Hunger decay
   const drainPerSec = (st.maxHunger / CONFIG.BASE_HUNGER_DRAIN_SECONDS) * sp.metabolism;
   c.hunger = Math.max(0, c.hunger - drainPerSec * dt);
 
@@ -128,7 +156,9 @@ export function updateCreatureBiology(c, dt, tank) {
     c.state = 'dead';
     c.causeOfDeath = 'starvation';
     c.pulseTimer = 0;
-    tank.logEvent(`${c.name} (${sp.name}) starved to death.`, 'danger');
+    c.playTimer = 0;
+    c.restTimer = 0;
+    c.resonating = false;
     return;
   }
 
@@ -149,10 +179,53 @@ export function updateCreatureBiology(c, dt, tank) {
           c.y + (Math.random() - 0.5) * 3,
         );
       }
-      tank.logEvent(
-        `${c.name} (${sp.name}) grew into an ${STAGE_NAMES[c.stage]} (Tier ${newStage.sizeTier})!`,
-        'good',
-      );
+      tank.spawnEffect(c.x, c.y - 2, '★', 'g', 24);
+    }
+  }
+}
+
+export function updateNaturalBreeding(tank, dt) {
+  if (!tank.isFeatureEnabled('naturalBreeding')) return;
+  if (tank.creatures.length >= CONFIG.MAX_CREATURES) return;
+
+  // Scale check probability smoothly with dt (roughly ~1 chance per ~35 sim minutes when paired)
+  const pairChance = Math.min(0.25, dt / 2100);
+  if (pairChance <= 0) return;
+
+  const eligible = tank.creatures.filter((c) => {
+    if (!c.alive || c.stage < 1 || c.breedCooldownSec > 0) return false;
+    const st = getStageDef(c);
+    return c.hunger / st.maxHunger >= CONFIG.BREED_MIN_HUNGER_RATIO;
+  });
+
+  for (let i = 0; i < eligible.length; i++) {
+    if (tank.creatures.length >= CONFIG.MAX_CREATURES) break;
+    const a = eligible[i];
+    if (a.breedCooldownSec > 0) continue;
+
+    for (let j = i + 1; j < eligible.length; j++) {
+      const b = eligible[j];
+      if (b.speciesId !== a.speciesId || b.breedCooldownSec > 0) continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) > 12) continue;
+
+      if (Math.random() < pairChance) {
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        const fry = tank.addCreature(a.speciesId, {
+          stage: 0,
+          x: mx,
+          y: my,
+          isBreedingBirth: true,
+        });
+        if (fry) {
+          a.breedCooldownSec = CONFIG.BREED_COOLDOWN_SEC * (0.85 + Math.random() * 0.3);
+          b.breedCooldownSec = CONFIG.BREED_COOLDOWN_SEC * (0.85 + Math.random() * 0.3);
+          setCreatureEmote(a, '♥', 32);
+          setCreatureEmote(b, '♥', 32);
+          tank.spawnEffect(mx, my - 1.5, '♥', 'cr', 26);
+          break;
+        }
+      }
     }
   }
 }
@@ -161,6 +234,11 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   const sp = SPECIES[c.speciesId];
   const st = getStageDef(c);
   const bounds = getBoundsForCreature(c, tank);
+
+  if (c.emoteTimer > 0) {
+    c.emoteTimer -= 1;
+    if (c.emoteTimer <= 0) c.emote = null;
+  }
 
   // Dead floating behavior
   if (!c.alive) {
@@ -178,6 +256,11 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
 
   const myTier = st.sizeTier;
   const hungerRatio = c.hunger / st.maxHunger;
+  const trait = getEffectiveTrait(c, tank);
+  const forageMaxRatio = trait === 'Glutton' ? 0.98 : 0.94;
+
+  // Reset per-tick resonance flag (computed below if curiosityAndRest enabled)
+  c.resonating = false;
 
   // 1. Check if a larger hunting predator is threatening us -> FLEE!
   let threat = null;
@@ -203,7 +286,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     const f = tank.foods[i];
     if (!isPreferredFood(c, f, tank)) continue;
     preferredFoodExists = true;
-    if (hungerRatio <= 0.94) {
+    if (hungerRatio <= forageMaxRatio) {
       const aimY = c.speciesId === 'jellyfish' ? c.y + 3.5 : c.y;
       const d = Math.hypot(f.x - c.x, f.y - aimY);
       if (d < nearestFoodDist) {
@@ -235,17 +318,146 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     }
   }
 
-  // Determine AI state
+  // Cancel playful/resting states if survival or feeding calls
+  if (threat || targetFoodIndex >= 0 || targetPrey) {
+    c.playTimer = 0;
+    c.playPartnerId = null;
+    c.restTimer = 0;
+  }
+
+  // 4. Optional playful, curious, and restful behaviors (only when safe & well-fed)
+  let playTarget = null;
+  let playBubbleIndex = -1;
+  let curiousTarget = null;
+  let isResting = false;
+
+  if (!threat && targetFoodIndex < 0 && !targetPrey) {
+    // 4a. Jellyfish bioluminescent resonance
+    if (c.speciesId === 'jellyfish' && tank.isFeatureEnabled('curiosityAndRest')) {
+      for (const other of tank.creatures) {
+        if (!other.alive || other.id === c.id || other.speciesId !== 'jellyfish') continue;
+        if (Math.hypot(other.x - c.x, other.y - c.y) < 22) {
+          c.resonating = true;
+          break;
+        }
+      }
+    }
+
+    // 4b. Resting / napping near rocks or seaweed
+    if (sp.canRest && tank.isFeatureEnabled('curiosityAndRest') && hungerRatio > 0.45) {
+      if (c.restTimer > 0) {
+        c.restTimer -= 1;
+        isResting = true;
+      } else {
+        const restChance = trait === 'Chill' ? 0.008 : 0.003;
+        if (Math.random() < restChance) {
+          c.restTimer = 110 + Math.floor(Math.random() * 120);
+          isResting = true;
+        }
+      }
+    } else {
+      c.restTimer = 0;
+    }
+
+    // 4c. Playful tag & loops with same-species partner
+    if (!isResting && sp.canPlayTag && tank.isFeatureEnabled('playfulTag') && hungerRatio > 0.52) {
+      if (c.playTimer > 0) {
+        c.playTimer -= 1;
+        const partner = tank.creatures.find((o) => o.alive && o.id === c.playPartnerId);
+        if (partner) {
+          playTarget = partner;
+        } else {
+          c.playTimer = 0;
+          c.playPartnerId = null;
+        }
+      } else {
+        const tagChance = trait === 'Playful' ? 0.012 : trait === 'Shy' ? 0.0015 : 0.0045;
+        if (Math.random() < tagChance) {
+          const mate = tank.creatures.find(
+            (o) =>
+              o.alive &&
+              o.id !== c.id &&
+              o.speciesId === c.speciesId &&
+              o.state === 'cruising' &&
+              Math.hypot(o.x - c.x, o.y - c.y) < 20,
+          );
+          if (mate) {
+            const dur = 65 + Math.floor(Math.random() * 55);
+            c.playTimer = dur;
+            c.playPartnerId = mate.id;
+            mate.playTimer = dur;
+            mate.playPartnerId = c.id;
+            setCreatureEmote(c, '♪', 24);
+            setCreatureEmote(mate, '♪', 24);
+            playTarget = mate;
+          }
+        }
+      }
+    } else if (!tank.isFeatureEnabled('playfulTag')) {
+      c.playTimer = 0;
+      c.playPartnerId = null;
+    }
+
+    // 4d. Bubble chasing & popping play
+    if (!isResting && !playTarget && sp.canPlayBubbles && tank.isFeatureEnabled('bubblePlay') && hungerRatio > 0.55) {
+      let bestDist = trait === 'Playful' ? 16 : 12;
+      for (let i = 0; i < tank.bubbles.length; i++) {
+        const b = tank.bubbles[i];
+        if (b.y < 3.5 || b.y > tank.rows - 4) continue;
+        const d = Math.hypot(b.x - c.x, b.y - c.y);
+        if (d < bestDist) {
+          bestDist = d;
+          playBubbleIndex = i;
+        }
+      }
+      if (playBubbleIndex >= 0) {
+        const b = tank.bubbles[playBubbleIndex];
+        if (Math.hypot(b.x - c.x, b.y - c.y) < 2.2) {
+          tank.bubbles.splice(playBubbleIndex, 1);
+          tank.spawnEffect(b.x - 1, b.y, '.', 'g', 10);
+          tank.spawnEffect(b.x + 1, b.y - 0.5, '.', 'g', 10);
+          if (Math.random() < 0.45) setCreatureEmote(c, '♪', 18);
+          tank.onBubblePop();
+          playBubbleIndex = -1;
+        }
+      }
+    }
+
+    // 4e. Curiosity toward newly added creatures
+    if (
+      !isResting &&
+      !playTarget &&
+      playBubbleIndex < 0 &&
+      tank.isFeatureEnabled('curiosityAndRest') &&
+      tank.recentNewcomerId &&
+      tank.recentNewcomerId !== c.id &&
+      (sp.isCurious || trait === 'Curious') &&
+      hungerRatio > 0.45
+    ) {
+      const newcomer = tank.creatures.find((o) => o.alive && o.id === tank.recentNewcomerId);
+      if (newcomer) {
+        const d = Math.hypot(newcomer.x - c.x, newcomer.y - c.y);
+        if (d > 7 && d < 28) {
+          curiousTarget = newcomer;
+        }
+      }
+    }
+  }
+
+  // Determine primary AI state
   if (threat) {
     c.state = 'fleeing';
   } else if (targetFoodIndex >= 0) {
     c.state = 'foraging';
   } else if (targetPrey) {
     c.state = 'hunting';
-    if (!c.wasHunting) {
-      c.wasHunting = true;
-      tank.logEvent(`${c.name} (${sp.name}) is starving and started hunting smaller fish!`, 'warn');
-    }
+    c.wasHunting = true;
+  } else if (isResting) {
+    c.state = 'resting';
+  } else if (playTarget || playBubbleIndex >= 0) {
+    c.state = 'playing';
+  } else if (curiousTarget) {
+    c.state = 'curious';
   } else {
     c.state = 'cruising';
     if (hungerRatio > sp.desperationThreshold + 0.08) {
@@ -263,6 +475,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
         : Math.hypot((tf.x - c.x) * 0.75, tf.y - c.y) < Math.max(2.6, st.halfW * 0.72);
 
     if (caught) {
+      const wasHungry = hungerRatio < 0.35;
       const eaten = tank.foods.splice(targetFoodIndex, 1)[0];
       const foodDef = FOOD_TYPES[eaten.type];
       c.hunger = Math.min(st.maxHunger, c.hunger + (foodDef ? foodDef.nutrition : 2));
@@ -270,6 +483,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
       c.wasHunting = false;
       tank.spawnBubble(eaten.x, eaten.y);
       tank.spawnBubble(eaten.x + 0.8, eaten.y - 0.6);
+      if (wasHungry) setCreatureEmote(c, '♥', 22);
       targetFoodIndex = -1;
     }
   }
@@ -285,7 +499,6 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
 
     if (caught) {
       const preyTier = getSizeTier(targetPrey);
-      const preySp = SPECIES[targetPrey.speciesId];
       const nutrition = preyTier * 5.5 + 4.5;
       c.hunger = Math.min(st.maxHunger, c.hunger + nutrition);
       c.eatenCount += 1;
@@ -298,10 +511,6 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
           targetPrey.y + (Math.random() - 0.5) * 2,
         );
       }
-      tank.logEvent(
-        `${c.name} (${sp.name}) ate ${targetPrey.name} (${preySp.name}) out of starvation!`,
-        'danger',
-      );
       tank.removeCreatureById(targetPrey.id);
       targetPrey = null;
     }
@@ -310,8 +519,18 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   // Movement physics by swimming style
   if (sp.swimmingStyle === 'jellyfish') {
     updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, motionScale, tickCount, tank);
+  } else if (sp.swimmingStyle === 'crab') {
+    updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, motionScale, tickCount, tank);
   } else {
-    updateFishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, motionScale, tickCount, tank);
+    updateFishMotion(
+      c,
+      sp,
+      bounds,
+      { targetFoodIndex, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait },
+      motionScale,
+      tickCount,
+      tank,
+    );
   }
 
   c.x = Math.max(bounds.minX, Math.min(bounds.maxX, c.x));
@@ -366,23 +585,71 @@ function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threa
   }
 }
 
-function updateFishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, motionScale, tickCount, tank) {
+function updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, motionScale, tickCount, tank) {
+  const floorY = bounds.maxY;
+
+  // Climb slightly when walking across a floor rock
+  let targetFloorY = floorY;
+  for (const d of tank.decor) {
+    if (d.kind === 'rock' && Math.abs(c.x - (d.x + 3.5)) < 4) {
+      targetFloorY = floorY - 1.5;
+      break;
+    }
+  }
+
+  if (isResting) {
+    c.vx *= 0.8;
+    c.y += (targetFloorY - c.y) * 0.12;
+    return;
+  }
+
+  let desiredVx = 0;
+  if (threat) {
+    desiredVx = (c.x >= threat.x ? 1 : -1) * sp.burstSpeed;
+  } else if (targetFoodIndex >= 0 && tank.foods[targetFoodIndex]) {
+    const tf = tank.foods[targetFoodIndex];
+    const dx = tf.x - c.x;
+    desiredVx = Math.sign(dx || 1) * sp.burstSpeed * 0.85;
+  } else {
+    c.decisionTimer -= 1;
+    if (c.decisionTimer <= 0 || Math.abs(c.targetX - c.x) < 3) {
+      c.targetX = bounds.minX + 3 + Math.random() * Math.max(6, bounds.maxX - bounds.minX - 6);
+      c.decisionTimer = 55 + Math.floor(Math.random() * 75);
+    }
+    desiredVx = Math.sign(c.targetX - c.x || 1) * sp.baseSpeed;
+  }
+
+  c.vx += (desiredVx - c.vx) * 0.14;
+  c.x += c.vx * Math.min(1.7, motionScale);
+  c.y += (targetFloorY - c.y) * 0.14 + Math.sin(tickCount * 0.25 + c.phase) * 0.02;
+
+  if (c.x <= bounds.minX) {
+    c.x = bounds.minX;
+    c.vx = Math.abs(c.vx) + 0.06;
+  } else if (c.x >= bounds.maxX) {
+    c.x = bounds.maxX;
+    c.vx = -Math.abs(c.vx) - 0.06;
+  }
+  if (Math.abs(c.vx) > 0.02) c.dir = c.vx >= 0 ? 1 : -1;
+}
+
+function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
+  const { targetFoodIndex, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait } = ctx;
   const minDepth = Math.max(bounds.minY, tank.rows * sp.depthRange[0]);
   const maxDepth = Math.min(bounds.maxY, tank.rows * sp.depthRange[1]);
+  const speedBias = trait === 'Chill' ? 0.84 : trait === 'Playful' ? 1.08 : 1.0;
 
   let desiredVx = 0;
   let desiredVy = 0;
-  let maxSpeed = sp.baseSpeed;
+  let maxSpeed = sp.baseSpeed * speedBias;
 
   if (threat) {
-    // Burst away from predator
     const dx = c.x - threat.x;
     const dy = c.y - threat.y;
     const dist = Math.hypot(dx, dy) || 1;
     maxSpeed = sp.burstSpeed * 1.15;
     desiredVx = (dx / dist) * maxSpeed;
     desiredVy = (dy / dist) * maxSpeed * 0.65;
-    // Bounce away from corners if cornered
     if (c.x < bounds.minX + 5 && desiredVx < 0) desiredVx = maxSpeed * 0.8;
     if (c.x > bounds.maxX - 5 && desiredVx > 0) desiredVx = -maxSpeed * 0.8;
     if (Math.random() < 0.14) tank.spawnBubble(c.x, c.y);
@@ -401,20 +668,67 @@ function updateFishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, mo
     maxSpeed = sp.burstSpeed;
     desiredVx = (dx / dist) * maxSpeed;
     desiredVy = (dy / dist) * maxSpeed * 0.72;
+  } else if (isResting) {
+    // Cozy rest near bottom rock or swaying seaweed
+    const restY = sp.swimmingStyle === 'seahorse' ? Math.min(maxDepth, tank.rows - 4.5) : tank.rows - 2.3;
+    desiredVx = 0;
+    desiredVy = (restY - c.y) * 0.08;
+    c.vx *= 0.86;
+  } else if (playTarget) {
+    // Playful orbiting/figure-eight dart around partner
+    const angle = tickCount * 0.18 + c.phase;
+    const ox = playTarget.x + Math.cos(angle) * 5.5;
+    const oy = playTarget.y + Math.sin(angle * 1.5) * 2.5;
+    const dx = ox - c.x;
+    const dy = oy - c.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    maxSpeed = sp.burstSpeed * 0.82;
+    desiredVx = (dx / dist) * maxSpeed;
+    desiredVy = (dy / dist) * maxSpeed * 0.65;
+  } else if (playBubbleIndex >= 0 && tank.bubbles[playBubbleIndex]) {
+    const b = tank.bubbles[playBubbleIndex];
+    const dx = b.x - c.x;
+    const dy = b.y - c.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    maxSpeed = sp.burstSpeed * 0.78;
+    desiredVx = (dx / dist) * maxSpeed;
+    desiredVy = (dy / dist) * maxSpeed * 0.75;
+  } else if (curiousTarget) {
+    const dx = curiousTarget.x - c.x;
+    const dy = curiousTarget.y - c.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    desiredVx = (dx / dist) * sp.baseSpeed * 0.9;
+    desiredVy = (dy / dist) * sp.baseSpeed * 0.5;
   } else {
-    // Waypoint cruising
+    // Waypoint cruising (with species-flavored patterns)
     c.decisionTimer -= 1;
     if (c.decisionTimer <= 0 || Math.hypot(c.targetX - c.x, c.targetY - c.y) < 5) {
-      c.targetX = bounds.minX + 3 + Math.random() * Math.max(6, bounds.maxX - bounds.minX - 6);
-      c.targetY = minDepth + Math.random() * Math.max(2, maxDepth - minDepth);
-      c.decisionTimer = 45 + Math.floor(Math.random() * 65);
+      if (sp.swimmingStyle === 'seahorse' && tank.seaweeds.length > 0 && Math.random() < 0.75) {
+        // Seahorses love hovering beside swaying seaweed stalks
+        const weed = tank.seaweeds[Math.floor(Math.random() * tank.seaweeds.length)];
+        c.targetX = Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, weed.x + (Math.random() < 0.5 ? -2 : 2)));
+        c.targetY = Math.max(minDepth, tank.rows - 2.5 - Math.random() * Math.max(2, weed.height));
+        c.decisionTimer = 70 + Math.floor(Math.random() * 80);
+      } else if (sp.swimmingStyle === 'manta') {
+        // Manta rays make long serene cross-tank glides
+        const goRight = c.x < tank.cols * 0.5;
+        c.targetX = goRight
+          ? bounds.maxX - 4 - Math.random() * 12
+          : bounds.minX + 4 + Math.random() * 12;
+        c.targetY = minDepth + Math.random() * Math.max(2, maxDepth - minDepth);
+        c.decisionTimer = 95 + Math.floor(Math.random() * 80);
+      } else {
+        c.targetX = bounds.minX + 3 + Math.random() * Math.max(6, bounds.maxX - bounds.minX - 6);
+        c.targetY = minDepth + Math.random() * Math.max(2, maxDepth - minDepth);
+        c.decisionTimer = 45 + Math.floor(Math.random() * 65);
+      }
     }
 
     const dx = c.targetX - c.x;
     const dy = c.targetY - c.y;
     const dist = Math.hypot(dx, dy) || 1;
-    desiredVx = (dx / dist) * sp.baseSpeed;
-    desiredVy = (dy / dist) * sp.baseSpeed * 0.48;
+    desiredVx = (dx / dist) * maxSpeed;
+    desiredVy = (dy / dist) * maxSpeed * (sp.swimmingStyle === 'manta' ? 0.28 : 0.48);
 
     // Gentle schooling for guppies
     if (sp.swimmingStyle === 'school') {
@@ -448,8 +762,46 @@ function updateFishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, mo
     }
   }
 
+  // Respectful space: smaller fish smoothly part ways around calm giants (tier >= 3)
+  if (!threat && !isResting && tank.isFeatureEnabled('predatorRespect')) {
+    const myTier = getSizeTier(c);
+    const berth = trait === 'Shy' ? 14 : 10.5;
+    for (let i = 0; i < tank.creatures.length; i++) {
+      const giant = tank.creatures[i];
+      if (!giant.alive || giant.id === c.id) continue;
+      const gTier = getSizeTier(giant);
+      if (gTier < 3 || gTier <= myTier) continue;
+      const gx = c.x - giant.x;
+      const gy = c.y - giant.y;
+      const gd = Math.hypot(gx, gy);
+      if (gd > 0 && gd < berth) {
+        const push = ((berth - gd) / berth) * 0.24;
+        desiredVx += (gx / gd) * push;
+        desiredVy += (gy / gd) * push * 0.7;
+      }
+    }
+  }
+
+  // Cursor interaction: curious/playful fish gently follow, shy fish dodge
+  if (!threat && !targetPrey && targetFoodIndex < 0 && !isResting && tank.isFeatureEnabled('cursorInteraction')) {
+    if (tank.isCursorActive()) {
+      const dx = tank.cursorX - c.x;
+      const dy = tank.cursorY - c.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 3 && dist < 17) {
+        if (trait === 'Shy') {
+          desiredVx -= (dx / dist) * sp.baseSpeed * 0.9;
+          desiredVy -= (dy / dist) * sp.baseSpeed * 0.6;
+        } else if (trait === 'Curious' || trait === 'Playful' || sp.isCurious || c.speciesId === 'guppy') {
+          desiredVx += (dx / dist) * sp.baseSpeed * 0.55;
+          desiredVy += (dy / dist) * sp.baseSpeed * 0.4;
+        }
+      }
+    }
+  }
+
   // Smooth steering
-  const steer = threat || targetPrey ? 0.16 : 0.08;
+  const steer = threat || targetPrey ? 0.16 : playTarget ? 0.12 : sp.swimmingStyle === 'manta' ? 0.045 : 0.08;
   c.vx += (desiredVx - c.vx) * steer;
   c.vy += (desiredVy - c.vy) * steer;
 
@@ -461,8 +813,9 @@ function updateFishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, mo
   }
 
   const moveStep = Math.min(1.85, motionScale);
+  const bobAmp = sp.swimmingStyle === 'seahorse' ? 0.075 : sp.swimmingStyle === 'manta' ? 0.045 : 0.035;
   c.x += c.vx * moveStep;
-  c.y += (c.vy + Math.sin(tickCount * 0.09 + c.phase) * 0.035) * moveStep;
+  c.y += (c.vy + Math.sin(tickCount * 0.09 + c.phase) * bobAmp) * moveStep;
 
   // Soft bottom preference for catfish while cruising
   if (sp.swimmingStyle === 'bottom' && c.state === 'cruising' && c.y < minDepth) {

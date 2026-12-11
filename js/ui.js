@@ -1,4 +1,4 @@
-import { CONFIG, STAGE_NAMES } from './config.js';
+import { CONFIG, FEATURE_META, STAGE_NAMES } from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_ORDER, FOOD_TYPES } from './foods.js';
 import { getStageDef } from './creature.js';
@@ -24,14 +24,20 @@ function escapeHtml(str) {
 }
 
 export class TankUI {
-  constructor(tank, renderer) {
+  constructor(tank, onDirty = () => {}) {
     this.tank = tank;
-    this.renderer = renderer;
+    this.onDirty = onDirty;
     this.lastActiveSpeed = CONFIG.DEFAULT_SPEED;
     this.isMaximized = false;
     this.popupTimer = null;
     this.popupVisible = false;
+    this.renamingId = null;
+
+    // DOM diffing caches to avoid unnecessary innerHTML churn
     this.lastFullscreenFeedSig = '';
+    this.lastInspectorHtml = '';
+    this.lastRosterHtml = '';
+    this.lastPopupHtml = '';
 
     // DOM elements
     this.appShellEl = document.getElementById('app-shell');
@@ -44,8 +50,14 @@ export class TankUI {
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
     this.cycleBtn = document.getElementById('btn-cycle');
+    this.configBtn = document.getElementById('btn-config');
     this.fullscreenBtn = document.getElementById('btn-fullscreen');
     this.exitFullscreenBtn = document.getElementById('btn-exit-fullscreen');
+    this.configModalEl = document.getElementById('config-modal');
+    this.configGroupsEl = document.getElementById('config-groups');
+    this.configCloseBtn = document.getElementById('btn-config-close');
+    this.configDoneBtn = document.getElementById('btn-config-done');
+    this.configDefaultsBtn = document.getElementById('btn-config-defaults');
     this.speedBtns = [...document.querySelectorAll('.speed-btn')];
     this.feedBtns = [...document.querySelectorAll('.feed-btn')];
     this.addBtns = [...document.querySelectorAll('.add-btn')];
@@ -104,6 +116,7 @@ export class TankUI {
     const rows = Math.max(18, Math.min(CONFIG.MAX_ROWS, Math.floor(availH / cellH)));
 
     this.tank.resize(cols, rows);
+    this.onDirty();
   }
 
   setupViewportSizing() {
@@ -131,6 +144,7 @@ export class TankUI {
       btn.classList.toggle('active', Number(btn.dataset.speed) === speed);
     });
     saveTank(this.tank);
+    this.onDirty();
   }
 
   advanceCycle() {
@@ -138,28 +152,81 @@ export class TankUI {
     this.applyTheme();
     this.updateCycleButton();
     saveTank(this.tank);
+    this.onDirty();
   }
 
   updateCycleButton() {
     const next = this.tank.getNextCycleTarget();
-    this.cycleBtn.textContent = `Go to ${next.label}`;
+    const label = `Go to ${next.label}`;
+    if (this.cycleBtn.textContent !== label) {
+      this.cycleBtn.textContent = label;
+    }
   }
 
   applyTheme() {
     const resolved = this.tank.getResolvedTheme();
-    document.body.dataset.theme = resolved;
+    if (document.body.dataset.theme !== resolved) {
+      document.body.dataset.theme = resolved;
+    }
+  }
+
+  isConfigOpen() {
+    return !this.configModalEl.hidden;
+  }
+
+  openConfig() {
+    this.renderConfigModal();
+    this.configModalEl.hidden = false;
+    this.configBtn.classList.add('active');
+  }
+
+  closeConfig() {
+    this.configModalEl.hidden = true;
+    this.configBtn.classList.remove('active');
+  }
+
+  renderConfigModal() {
+    this.configGroupsEl.innerHTML = FEATURE_META.map(
+      (group) => `
+        <section>
+          <h3 class="config-group-title">${escapeHtml(group.group)}</h3>
+          <div class="config-list">
+            ${group.items
+              .map((item) => {
+                const checked = this.tank.isFeatureEnabled(item.key) ? 'checked' : '';
+                return `
+                  <label class="config-row">
+                    <span class="config-copy">
+                      <span class="config-label">${escapeHtml(item.label)}</span>
+                      <span class="config-desc">${escapeHtml(item.description)}</span>
+                    </span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" data-feature="${escapeHtml(item.key)}" ${checked}>
+                      <span class="toggle-slider"></span>
+                    </span>
+                  </label>
+                `;
+              })
+              .join('')}
+          </div>
+        </section>
+      `,
+    ).join('');
   }
 
   showFullscreenPopup(creature) {
     if (!this.isMaximized || !creature) return;
     if (this.popupTimer) clearTimeout(this.popupTimer);
 
-    this.fullscreenPopupEl.innerHTML = this.buildInspectorMarkup(creature, false);
+    const html = this.buildInspectorMarkup(creature, false);
+    this.fullscreenPopupEl.innerHTML = html;
+    this.lastPopupHtml = html;
     this.fullscreenPopupEl.classList.add('visible');
     this.popupVisible = true;
 
     this.popupTimer = setTimeout(() => {
       this.hideFullscreenPopup({ clearSelection: true });
+      this.onDirty();
     }, 4500);
   }
 
@@ -176,18 +243,20 @@ export class TankUI {
   }
 
   setFullscreen(enable) {
+    if (enable && this.isConfigOpen()) {
+      this.closeConfig();
+    }
+    this.renamingId = null;
     this.isMaximized = enable;
     this.appShellEl.classList.toggle('fullscreen-tank', enable);
     this.fullscreenBtn.classList.toggle('active', enable);
 
     if (enable) {
-      // Unselect any currently selected creature when entering fullscreen
       this.hideFullscreenPopup({ clearSelection: true });
     } else {
       this.hideFullscreenPopup();
     }
 
-    // Sync with native Fullscreen API when available, falling back gracefully
     try {
       if (enable && !document.fullscreenElement && document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
@@ -199,6 +268,7 @@ export class TankUI {
     }
 
     this.renderPanels();
+    this.onDirty();
     requestAnimationFrame(() => this.fitTankToViewport());
   }
 
@@ -206,7 +276,34 @@ export class TankUI {
     this.speedBtns.forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.speed) === this.tank.speed);
     });
+    const showExtras = this.tank.isFeatureEnabled('extraSpecies');
+    this.addBtns.forEach((btn) => {
+      if (btn.dataset.extra === 'true') {
+        btn.hidden = !showExtras;
+      }
+    });
     this.updateCycleButton();
+  }
+
+  startRename(id) {
+    this.renamingId = id;
+    this.lastInspectorHtml = '';
+    this.renderPanels();
+    const input = this.inspectorEl.querySelector('.rename-input');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
+  commitRename(id, value) {
+    if (this.renamingId !== id) return;
+    this.renamingId = null;
+    this.tank.renameCreature(id, value);
+    saveTank(this.tank);
+    this.lastInspectorHtml = '';
+    this.lastRosterHtml = '';
+    this.renderPanels();
   }
 
   bindEvents() {
@@ -214,6 +311,7 @@ export class TankUI {
     this.tankEl.addEventListener('pointerdown', (e) => {
       const { gx, gy } = this.pointerToGrid(e);
       const hit = this.tank.hitTestCreature(gx, gy);
+      this.renamingId = null;
       this.tank.selectedCreatureId = hit ? hit.id : null;
 
       if (this.isMaximized) {
@@ -222,10 +320,23 @@ export class TankUI {
         } else {
           this.hideFullscreenPopup({ clearSelection: true });
         }
+        this.onDirty();
         return;
       }
 
       this.renderPanels();
+      this.onDirty();
+    });
+
+    // Subtle cursor ripples & curious/shy fish reaction
+    this.tankEl.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const { gx, gy } = this.pointerToGrid(e);
+      this.tank.setCursorPosition(gx, gy);
+    });
+
+    this.tankEl.addEventListener('pointerleave', () => {
+      this.tank.clearCursor();
     });
 
     // Speed buttons
@@ -239,6 +350,7 @@ export class TankUI {
     this.feedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tank.addSmartFood(btn.dataset.food);
+        this.onDirty();
       });
     });
 
@@ -246,6 +358,7 @@ export class TankUI {
       const btn = e.target.closest('.fs-feed-btn');
       if (!btn) return;
       this.tank.addSmartFood(btn.dataset.food);
+      this.onDirty();
     });
 
     // Add creature buttons
@@ -253,15 +366,49 @@ export class TankUI {
       btn.addEventListener('click', () => {
         const created = this.tank.addCreature(btn.dataset.species, { stage: 0 });
         if (created) {
+          this.renamingId = null;
           this.tank.selectedCreatureId = created.id;
           saveTank(this.tank);
           this.renderPanels();
+          this.onDirty();
         }
       });
     });
 
     // Ongoing Day/Night cycle shift
     this.cycleBtn.addEventListener('click', () => this.advanceCycle());
+
+    // Configuration modal
+    this.configBtn.addEventListener('click', () => {
+      if (this.isConfigOpen()) this.closeConfig();
+      else this.openConfig();
+    });
+    this.configCloseBtn.addEventListener('click', () => this.closeConfig());
+    this.configDoneBtn.addEventListener('click', () => this.closeConfig());
+    this.configModalEl.addEventListener('click', (e) => {
+      if (e.target === this.configModalEl) this.closeConfig();
+    });
+
+    this.configGroupsEl.addEventListener('change', (e) => {
+      const input = e.target.closest('input[data-feature]');
+      if (!input) return;
+      this.tank.setFeature(input.dataset.feature, input.checked);
+      saveTank(this.tank);
+      this.syncControls();
+      this.lastInspectorHtml = '';
+      this.renderPanels();
+      this.onDirty();
+    });
+
+    this.configDefaultsBtn.addEventListener('click', () => {
+      this.tank.resetFeaturesToDefaults();
+      saveTank(this.tank);
+      this.renderConfigModal();
+      this.syncControls();
+      this.lastInspectorHtml = '';
+      this.renderPanels();
+      this.onDirty();
+    });
 
     // Fullscreen toggle
     this.fullscreenBtn.addEventListener('click', () => this.setFullscreen(!this.isMaximized));
@@ -274,6 +421,7 @@ export class TankUI {
         this.appShellEl.classList.remove('fullscreen-tank');
         this.fullscreenBtn.classList.remove('active');
         this.renderPanels();
+        this.onDirty();
         requestAnimationFrame(() => this.fitTankToViewport());
       }
     });
@@ -283,37 +431,80 @@ export class TankUI {
       this.tank.clearDeadCreatures();
       saveTank(this.tank);
       this.renderPanels();
+      this.onDirty();
     });
 
-    // Inspector & Roster click delegation
+    // Roster click delegation
     this.rosterListEl.addEventListener('click', (e) => {
       const li = e.target.closest('.roster-item');
       if (!li) return;
+      this.renamingId = null;
       this.tank.selectedCreatureId = li.dataset.id;
       this.renderPanels();
+      this.onDirty();
     });
 
+    // Inspector actions (Remove & Rename)
     this.inspectorEl.addEventListener('click', (e) => {
       const removeBtn = e.target.closest('[data-action="remove-creature"]');
       if (removeBtn) {
-        const id = removeBtn.dataset.id;
-        this.tank.removeCreatureById(id);
+        this.renamingId = null;
+        this.tank.removeCreatureById(removeBtn.dataset.id);
         saveTank(this.tank);
         this.renderPanels();
+        this.onDirty();
+        return;
       }
+      const renameBtn = e.target.closest('[data-action="rename-creature"]');
+      if (renameBtn) {
+        this.startRename(renameBtn.dataset.id);
+      }
+    });
+
+    this.inspectorEl.addEventListener('keydown', (e) => {
+      const input = e.target.closest('.rename-input');
+      if (!input) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.commitRename(input.dataset.id, input.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.renamingId = null;
+        this.lastInspectorHtml = '';
+        this.renderPanels();
+      }
+    });
+
+    this.inspectorEl.addEventListener('focusout', (e) => {
+      const input = e.target.closest('.rename-input');
+      if (!input) return;
+      this.commitRename(input.dataset.id, input.value);
     });
 
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (e.key === 'Escape') {
+        if (this.isConfigOpen()) {
+          this.closeConfig();
+          return;
+        }
+        if (this.isMaximized) {
+          this.setFullscreen(false);
+          return;
+        }
+      }
       const key = e.key.toLowerCase();
-      if (key === '1') this.tank.addSmartFood('flakes');
-      else if (key === '2') this.tank.addSmartFood('pellets');
-      else if (key === '3') this.tank.addSmartFood('minnows');
-      else if (key === '4') this.tank.addSmartFood('algae');
+      if (key === '1') { this.tank.addSmartFood('flakes'); this.onDirty(); }
+      else if (key === '2') { this.tank.addSmartFood('pellets'); this.onDirty(); }
+      else if (key === '3') { this.tank.addSmartFood('minnows'); this.onDirty(); }
+      else if (key === '4') { this.tank.addSmartFood('algae'); this.onDirty(); }
       else if (key === 'd') this.advanceCycle();
+      else if (key === 'c') {
+        if (this.isConfigOpen()) this.closeConfig();
+        else this.openConfig();
+      }
       else if (key === 'f') this.setFullscreen(!this.isMaximized);
-      else if (e.key === 'Escape' && this.isMaximized) this.setFullscreen(false);
       else if (e.code === 'Space') {
         e.preventDefault();
         this.setSpeed(this.tank.speed === 0 ? this.lastActiveSpeed || 1 : 0);
@@ -341,6 +532,18 @@ export class TankUI {
           ? 'fleeing'
           : '';
 
+    const isEditing = includeActions && this.renamingId === selected.id;
+    const nameHtml = isEditing
+      ? `<input type="text" class="rename-input" data-id="${escapeHtml(selected.id)}" value="${escapeHtml(selected.name)}" maxlength="22" aria-label="Creature name">`
+      : `<span class="inspector-name-wrap">
+          <span>${sp.icon} ${escapeHtml(selected.name)}</span>
+          ${includeActions ? `<button type="button" class="btn rename-btn" data-action="rename-creature" data-id="${escapeHtml(selected.id)}" title="Rename creature">✎</button>` : ''}
+        </span>`;
+
+    const traitRow = this.tank.isFeatureEnabled('personalities')
+      ? `<div class="stat-row"><span class="muted">Trait</span><span>${escapeHtml(selected.trait)}</span></div>`
+      : '';
+
     const actionsHtml = includeActions
       ? `<div class="inspector-actions">
           <button type="button" class="btn btn-danger btn-xs" data-action="remove-creature" data-id="${escapeHtml(selected.id)}">Remove</button>
@@ -349,13 +552,14 @@ export class TankUI {
 
     return `
       <div class="inspector-title">
-        <span>${sp.icon} ${escapeHtml(selected.name)}</span>
+        ${nameHtml}
         <span class="badge ${badgeCls}">${escapeHtml(stateLabel)}</span>
       </div>
       <div class="stat-row">
         <span class="muted">${escapeHtml(sp.name)}</span>
         <span>${STAGE_NAMES[selected.stage]} · Tier ${st.sizeTier}</span>
       </div>
+      ${traitRow}
       <div class="stat-row">
         <span>Hunger</span>
         <span>${hungerPct}% (${Math.ceil(selected.hunger)}/${st.maxHunger})</span>
@@ -411,12 +615,14 @@ export class TankUI {
     const hungry = alive.filter((c) => c.hunger / getStageDef(c).maxHunger <= 0.3);
     const hunting = alive.filter((c) => c.state === 'hunting');
 
-    if (alive.length === 0) {
-      document.title = '☠ ASCII Fish Tank';
-    } else if (hunting.length > 0 || hungry.length > 0) {
-      document.title = '⚠ ASCII Fish Tank';
-    } else {
-      document.title = '🪼 ASCII Fish Tank';
+    const title =
+      alive.length === 0
+        ? '☠ ASCII Fish Tank'
+        : hunting.length > 0 || hungry.length > 0
+          ? '⚠ ASCII Fish Tank'
+          : '🪼 ASCII Fish Tank';
+    if (document.title !== title) {
+      document.title = title;
     }
 
     const selected = this.tank.creatures.find((c) => c.id === this.tank.selectedCreatureId);
@@ -425,7 +631,11 @@ export class TankUI {
       this.updateFullscreenFeedBar();
       if (this.popupVisible) {
         if (selected) {
-          this.fullscreenPopupEl.innerHTML = this.buildInspectorMarkup(selected, false);
+          const popupHtml = this.buildInspectorMarkup(selected, false);
+          if (popupHtml !== this.lastPopupHtml) {
+            this.fullscreenPopupEl.innerHTML = popupHtml;
+            this.lastPopupHtml = popupHtml;
+          }
         } else {
           this.hideFullscreenPopup({ clearSelection: true });
         }
@@ -433,21 +643,39 @@ export class TankUI {
       return;
     }
 
-    this.rosterCountEl.textContent = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES}`;
+    const countText = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES}`;
+    if (this.rosterCountEl.textContent !== countText) {
+      this.rosterCountEl.textContent = countText;
+    }
     this.clearDeadBtn.hidden = dead.length === 0;
 
-    // Inspector Card
-    if (!selected) {
-      this.inspectorEl.classList.add('empty');
-      this.inspectorEl.innerHTML =
-        '<p class="muted">Click a creature in the tank or roster to inspect its stats.</p>';
-    } else {
+    // Inspector Card (skip DOM write while user is actively typing a rename)
+    if (!this.renamingId || this.renamingId !== this.tank.selectedCreatureId) {
+      if (!selected) {
+        const emptyHtml = '<p class="muted">Click a creature in the tank or roster to inspect its stats.</p>';
+        this.inspectorEl.classList.add('empty');
+        if (this.lastInspectorHtml !== emptyHtml) {
+          this.inspectorEl.innerHTML = emptyHtml;
+          this.lastInspectorHtml = emptyHtml;
+        }
+      } else {
+        this.inspectorEl.classList.remove('empty');
+        const nextHtml = this.buildInspectorMarkup(selected, true);
+        if (this.lastInspectorHtml !== nextHtml) {
+          this.inspectorEl.innerHTML = nextHtml;
+          this.lastInspectorHtml = nextHtml;
+        }
+      }
+    } else if (this.lastInspectorHtml === '') {
+      // First render of rename input
       this.inspectorEl.classList.remove('empty');
-      this.inspectorEl.innerHTML = this.buildInspectorMarkup(selected, true);
+      const editHtml = this.buildInspectorMarkup(selected, true);
+      this.inspectorEl.innerHTML = editHtml;
+      this.lastInspectorHtml = editHtml;
     }
 
-    // Roster List
-    this.rosterListEl.innerHTML = this.tank.creatures
+    // Roster List (diffed before DOM write to preserve scroll & clicks)
+    const rosterHtml = this.tank.creatures
       .map((c) => {
         const sp = SPECIES[c.speciesId];
         const st = getStageDef(c);
@@ -459,7 +687,11 @@ export class TankUI {
             ? '⚠ HUNT'
             : c.state === 'fleeing'
               ? '! FLEE'
-              : `${pct}%`;
+              : c.state === 'playing'
+                ? '♪ PLAY'
+                : c.state === 'resting'
+                  ? 'z REST'
+                  : `${pct}%`;
         return `
           <li class="roster-item ${isSel ? 'selected' : ''} ${c.alive ? '' : 'dead'}" data-id="${escapeHtml(c.id)}">
             <span class="roster-name">${sp.icon} ${escapeHtml(c.name)}</span>
@@ -468,5 +700,10 @@ export class TankUI {
         `;
       })
       .join('');
+
+    if (rosterHtml !== this.lastRosterHtml) {
+      this.rosterListEl.innerHTML = rosterHtml;
+      this.lastRosterHtml = rosterHtml;
+    }
   }
 }

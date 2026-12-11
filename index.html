@@ -24,6 +24,7 @@
         </div>
 
         <button type="button" id="btn-cycle" class="btn" title="Shift ongoing cycle to next phase (D)">Go to Night</button>
+        <button type="button" id="btn-config" class="btn" title="Configure feature flags (C)">Config</button>
         <button type="button" id="btn-fullscreen" class="btn" title="Maximize fish tank (F)">Fullscreen</button>
       </div>
     </header>
@@ -59,10 +60,10 @@
         <div class="deck-group">
           <span class="deck-label">Feed</span>
           <div class="btn-group" role="group" aria-label="Drop food">
-            <button type="button" class="btn feed-btn" data-food="flakes" title="Drop Flakes (1) — Guppies, Goldfish">+ Flakes</button>
-            <button type="button" class="btn feed-btn" data-food="pellets" title="Drop Meat Pellets (2) — Sharks, Jellyfish, Goldfish">+ Pellets</button>
-            <button type="button" class="btn feed-btn" data-food="minnows" title="Release Live Minnows (3) — Jellyfish, Sharks">+ Minnows</button>
-            <button type="button" class="btn feed-btn" data-food="algae" title="Drop Algae Wafers (4) — Catfish, Goldfish">+ Algae</button>
+            <button type="button" class="btn feed-btn" data-food="flakes" title="Drop Flakes (1) — Guppies, Goldfish, Seahorses, Manta Rays">+ Flakes</button>
+            <button type="button" class="btn feed-btn" data-food="pellets" title="Drop Meat Pellets (2) — Sharks, Jellyfish, Goldfish, Catfish, Crabs">+ Pellets</button>
+            <button type="button" class="btn feed-btn" data-food="minnows" title="Release Live Minnows (3) — Jellyfish, Sharks, Manta Rays">+ Minnows</button>
+            <button type="button" class="btn feed-btn" data-food="algae" title="Drop Algae Wafers (4) — Catfish, Crabs, Goldfish">+ Algae</button>
           </div>
         </div>
 
@@ -74,10 +75,28 @@
             <button type="button" class="btn add-btn" data-species="jellyfish" title="Bioluminescent Jellyfish · Diet: Minnows, Pellets · Tier 2→4">+ Jellyfish</button>
             <button type="button" class="btn add-btn" data-species="catfish" title="Bottom Catfish · Diet: Algae Wafers & sunken scraps · Tier 1→3">+ Catfish</button>
             <button type="button" class="btn add-btn" data-species="shark" title="Reef Shark · Diet: Pellets, Minnows · Predator (Tier 2→4)">+ Shark</button>
+            <button type="button" class="btn add-btn" data-species="seahorse" data-extra="true" title="Seahorse · Diet: Flakes · Seaweed hoverer (Tier 1→2)">+ Seahorse</button>
+            <button type="button" class="btn add-btn" data-species="crab" data-extra="true" title="Hermit Crab · Diet: Algae & scraps · Floor walker (Tier 1→2)">+ Crab</button>
+            <button type="button" class="btn add-btn" data-species="manta" data-extra="true" title="Manta Ray · Diet: Flakes, Minnows · Gentle giant (Tier 2→4)">+ Manta</button>
           </div>
         </div>
       </div>
     </footer>
+  </div>
+
+  <!-- Feature Flags Configuration Modal -->
+  <div id="config-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="config-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="config-title">Configuration</h2>
+        <button type="button" id="btn-config-close" class="btn btn-icon" aria-label="Close configuration">✕</button>
+      </div>
+      <div id="config-groups" class="modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-config-defaults" class="btn btn-subtle">Reset Defaults</button>
+        <button type="button" id="btn-config-done" class="btn active">Done</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="js/main.js"></script>
