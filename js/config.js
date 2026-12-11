@@ -20,7 +20,8 @@ export const CONFIG = {
 
   // Ecosystem limits
   MAX_CREATURES: 24,
-  MAX_FOODS: 28,
+  MAX_FOODS: 36,
+  MAX_ALGAE: 14,
   MAX_BUBBLES: 90,
   MAX_EVENTS: 24,
 
@@ -28,7 +29,8 @@ export const CONFIG = {
   GROWTH_MIN_HUNGER_RATIO: 0.30, // Must be at least 30% fed to grow
   GROWTH_JITTER: 0.25, // +/- 25% random jitter per creature per stage
   PREY_FLEE_RADIUS: 18, // Distance at which smaller fish detect a hunting predator
-  FOOD_LIFETIME_SEC: 900, // Uneaten food expires after 15 sim minutes (keeps tank tidy)
+  FOOD_LIFETIME_SEC: 900, // Expiring foods (flakes, pellets) dissolve after 15 sim minutes
+  ALGAE_SPREAD_BASE_SEC: 1800, // Uneaten settled algae reproduces ~every 30 sim min (+/-25% jitter)
 
   // Storage key
   STORAGE_KEY: 'ascii_fish_tank_v1',

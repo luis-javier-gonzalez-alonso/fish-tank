@@ -88,6 +88,7 @@ function getBoundsForCreature(c, tank) {
 }
 
 function isPreferredFood(c, food, tank) {
+  if (food.entering) return false;
   const sp = SPECIES[c.speciesId];
   if (!sp.diet.includes(food.type)) return false;
   // Catfish prefers algae wafers anywhere or other foods once they sink to the lower tank

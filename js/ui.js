@@ -1,6 +1,6 @@
 import { CONFIG, STAGE_NAMES } from './config.js';
 import { SPECIES } from './species.js';
-import { FOOD_TYPES } from './foods.js';
+import { FOOD_ORDER, FOOD_TYPES } from './foods.js';
 import { getStageDef } from './creature.js';
 import { saveTank } from './storage.js';
 
@@ -31,6 +31,7 @@ export class TankUI {
     this.isMaximized = false;
     this.popupTimer = null;
     this.popupVisible = false;
+    this.lastFullscreenFeedSig = '';
 
     // DOM elements
     this.appShellEl = document.getElementById('app-shell');
@@ -38,6 +39,7 @@ export class TankUI {
     this.tankEl = document.getElementById('tank');
     this.inspectorEl = document.getElementById('inspector-card');
     this.fullscreenPopupEl = document.getElementById('fullscreen-popup');
+    this.fullscreenFeedBarEl = document.getElementById('fullscreen-feed-bar');
     this.rosterListEl = document.getElementById('roster-list');
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
@@ -233,11 +235,17 @@ export class TankUI {
       });
     });
 
-    // Instant smart food drop buttons
+    // Instant smart food drop buttons (bottom deck & fullscreen bar)
     this.feedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         this.tank.addSmartFood(btn.dataset.food);
       });
+    });
+
+    this.fullscreenFeedBarEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.fs-feed-btn');
+      if (!btn) return;
+      this.tank.addSmartFood(btn.dataset.food);
     });
 
     // Add creature buttons
@@ -370,6 +378,30 @@ export class TankUI {
     `;
   }
 
+  updateFullscreenFeedBar() {
+    const needed = new Set();
+    for (const c of this.tank.creatures) {
+      if (!c.alive) continue;
+      const sp = SPECIES[c.speciesId];
+      if (!sp) continue;
+      for (const foodId of sp.diet) {
+        needed.add(foodId);
+      }
+    }
+
+    const availableFoods = FOOD_ORDER.filter((id) => needed.has(id));
+    const sig = availableFoods.join(',');
+    if (sig === this.lastFullscreenFeedSig) return;
+    this.lastFullscreenFeedSig = sig;
+
+    this.fullscreenFeedBarEl.innerHTML = availableFoods
+      .map((id) => {
+        const def = FOOD_TYPES[id];
+        return `<button type="button" class="btn fs-feed-btn" data-food="${escapeHtml(id)}" title="Drop ${escapeHtml(def.name)}">${escapeHtml(def.shortLabel)}</button>`;
+      })
+      .join('');
+  }
+
   renderPanels() {
     this.applyTheme();
     this.updateCycleButton();
@@ -390,6 +422,7 @@ export class TankUI {
     const selected = this.tank.creatures.find((c) => c.id === this.tank.selectedCreatureId);
 
     if (this.isMaximized) {
+      this.updateFullscreenFeedBar();
       if (this.popupVisible) {
         if (selected) {
           this.fullscreenPopupEl.innerHTML = this.buildInspectorMarkup(selected, false);

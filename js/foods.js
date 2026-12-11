@@ -1,55 +1,107 @@
 import { CONFIG } from './config.js';
 
+export const FOOD_ORDER = ['flakes', 'pellets', 'minnows', 'algae'];
+
 export const FOOD_TYPES = {
   flakes: {
     id: 'flakes',
     name: 'Flakes',
+    shortLabel: '+ Flakes',
     colorClass: 'fl',
     nutrition: 2.2,
     behavior: 'float_drift',
+    expires: true,
     symbols: ['*', '~', ','],
   },
   pellets: {
     id: 'pellets',
     name: 'Meat Pellets',
+    shortLabel: '+ Pellets',
     colorClass: 'pl',
     nutrition: 3.5,
     behavior: 'sink_medium',
+    expires: true,
     symbols: ['o', '§'],
   },
   minnows: {
     id: 'minnows',
     name: 'Live Minnows',
+    shortLabel: '+ Minnows',
     colorClass: 'f',
     nutrition: 4.0,
     behavior: 'swim_flee',
+    expires: false,
   },
   algae: {
     id: 'algae',
     name: 'Algae Wafers',
+    shortLabel: '+ Algae',
     colorClass: 'al',
     nutrition: 3.2,
     behavior: 'sink_bottom',
+    expires: false,
     symbols: ['@', 'O'],
   },
 };
 
 let nextFoodId = 1;
 
-export function createFood(typeId, x, y, cols) {
+export function rollAlgaeSpreadSec() {
+  const jitter = 1 + (Math.random() * 2 - 1) * 0.25;
+  return Math.max(120, Math.round(CONFIG.ALGAE_SPREAD_BASE_SEC * jitter));
+}
+
+export function createFood(typeId, x, y, cols, opts = {}) {
   const def = FOOD_TYPES[typeId] || FOOD_TYPES.flakes;
   return {
     id: `food_${nextFoodId++}`,
     type: def.id,
     x,
     y,
-    dir: x > cols / 2 ? -1 : 1,
+    dir: opts.dir ?? (x > cols / 2 ? -1 : 1),
     speed: def.behavior === 'swim_flee' ? 0.16 + Math.random() * 0.06 : 0,
     phase: Math.random() * Math.PI * 2,
     symbolIndex: Math.floor(Math.random() * (def.symbols ? def.symbols.length : 1)),
-    ageSec: 0,
-    settled: false,
+    ageSec: opts.ageSec ?? 0,
+    settled: Boolean(opts.settled),
+    spreadAgeSec: opts.spreadAgeSec ?? 0,
+    nextSpreadSec: opts.nextSpreadSec ?? (def.id === 'algae' ? rollAlgaeSpreadSec() : Infinity),
+    entering: Boolean(opts.entering),
+    entryTargetX: opts.entryTargetX ?? x,
+    entryTargetY: opts.entryTargetY ?? y,
   };
+}
+
+export function tryReproduceAlgae(parent, tank) {
+  const { foods, cols, rows } = tank;
+  if (foods.length >= CONFIG.MAX_FOODS) return null;
+
+  let algaeCount = 0;
+  for (let i = 0; i < foods.length; i++) {
+    if (foods[i].type === 'algae') algaeCount++;
+  }
+  if (algaeCount >= CONFIG.MAX_ALGAE) return null;
+
+  // Pick a nearby floor spot around the parent algae without stacking directly on another patch
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const dist = 1.8 + Math.random() * 3.0;
+    const nx = Math.max(2.5, Math.min(cols - 3.5, parent.x + side * dist));
+    const ny = rows - 2.1;
+
+    const crowded = foods.some(
+      (o) => o.type === 'algae' && Math.hypot(o.x - nx, o.y - ny) < 1.35,
+    );
+    if (!crowded) {
+      const child = createFood('algae', nx, ny, cols, { settled: true });
+      foods.push(child);
+      if (Math.random() < 0.65) {
+        tank.spawnBubble(nx, ny - 0.5);
+      }
+      return child;
+    }
+  }
+  return null;
 }
 
 export function updateFoods(tank, dt, tickCount) {
@@ -65,13 +117,12 @@ export function updateFoods(tank, dt, tickCount) {
     }
 
     f.ageSec += dt;
-    if (f.ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
+    if (def.expires && f.ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
       foods.splice(i, 1);
       continue;
     }
 
     if (def.behavior === 'float_drift') {
-      // Drifts slowly downward with gentle current sway
       const sinkRate = f.y < rows - 2.3 ? 0.032 : 0;
       f.y = Math.min(rows - 2.2, f.y + sinkRate);
       if (f.y < rows - 2.4) {
@@ -94,10 +145,34 @@ export function updateFoods(tank, dt, tickCount) {
         f.x += Math.sin(tickCount * 0.09 + f.phase) * 0.025;
       } else {
         f.settled = true;
+        // Uneaten settled algae gradually reproduces around itself
+        f.spreadAgeSec += dt;
+        if (f.spreadAgeSec >= f.nextSpreadSec) {
+          f.spreadAgeSec = 0;
+          f.nextSpreadSec = rollAlgaeSpreadSec();
+          tryReproduceAlgae(f, tank);
+        }
       }
       f.x = Math.max(2, Math.min(cols - 3, f.x));
     } else if (def.behavior === 'swim_flee') {
-      // Upgraded POC minnow swimming + fleeing behavior
+      // Phase 1: Entering from the tank edge toward calculated position
+      if (f.entering) {
+        const dx = f.entryTargetX - f.x;
+        const dy = f.entryTargetY - f.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 1.5) {
+          f.entering = false;
+        } else {
+          const entrySpeed = 0.30;
+          f.dir = dx >= 0 ? 1 : -1;
+          f.x += (dx / dist) * entrySpeed;
+          f.y += (dy / dist) * entrySpeed + Math.sin(tickCount * 0.16 + f.phase) * 0.03;
+          f.y = Math.max(2.5, Math.min(rows - 2.3, f.y));
+          continue;
+        }
+      }
+
+      // Phase 2: Normal roaming, separation, and predator avoidance
       let sp = f.speed;
       let nearestPred = null;
       let nearestDist = 13;
@@ -127,9 +202,9 @@ export function updateFoods(tank, dt, tickCount) {
         f.y += vf;
       }
 
-      // Separate from other swimming minnows
+      // Separate from other roaming minnows
       for (let j = 0; j < foods.length; j++) {
-        if (i === j || foods[j].type !== 'minnows') continue;
+        if (i === j || foods[j].type !== 'minnows' || foods[j].entering) continue;
         const o = foods[j];
         const sx = f.x - o.x;
         const sy = f.y - o.y;

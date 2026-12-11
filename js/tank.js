@@ -1,6 +1,12 @@
 import { CONFIG } from './config.js';
 import { SPECIES } from './species.js';
-import { createFood, updateFoods } from './foods.js';
+import {
+  FOOD_TYPES,
+  createFood,
+  rollAlgaeSpreadSec,
+  tryReproduceAlgae,
+  updateFoods,
+} from './foods.js';
 import {
   createCreature,
   getSizeTier,
@@ -79,7 +85,12 @@ export class Tank {
     }
 
     for (const f of this.foods) {
-      f.x = Math.max(2, Math.min(cols - 3, f.x * scaleX));
+      if (f.entering) {
+        f.entryTargetX = Math.max(5, Math.min(cols - 6, f.entryTargetX * scaleX));
+        f.entryTargetY = Math.max(2.5, Math.min(rows - 2.3, f.entryTargetY * scaleY));
+      } else {
+        f.x = Math.max(2, Math.min(cols - 3, f.x * scaleX));
+      }
       f.y = Math.max(2, Math.min(rows - 2.2, f.y * scaleY));
     }
 
@@ -120,15 +131,25 @@ export class Tank {
     return before - this.creatures.length;
   }
 
-  dropFood(typeId, x, y) {
+  dropFood(typeId, x, y, opts = {}) {
     if (this.foods.length >= CONFIG.MAX_FOODS) {
-      this.foods.shift();
+      // Prefer evicting an expiring food item over persistent minnows/algae
+      const expIdx = this.foods.findIndex((item) => FOOD_TYPES[item.type]?.expires);
+      if (expIdx >= 0) {
+        this.foods.splice(expIdx, 1);
+      } else {
+        this.foods.shift();
+      }
     }
-    const clampedX = Math.max(3, Math.min(this.cols - 4, x));
-    const clampedY = Math.max(2, Math.min(this.rows - 2.3, y));
-    const f = createFood(typeId, clampedX, clampedY, this.cols);
+    const finalX = opts.entering ? x : Math.max(3, Math.min(this.cols - 4, x));
+    const finalY = Math.max(2, Math.min(this.rows - 2.3, y));
+    const f = createFood(typeId, finalX, finalY, this.cols, opts);
     this.foods.push(f);
-    this.spawnBubble(clampedX, clampedY);
+    if (!opts.entering) {
+      this.spawnBubble(finalX, finalY);
+    } else {
+      this.spawnBubble(Math.max(1, Math.min(this.cols - 2, finalX)), finalY);
+    }
     return f;
   }
 
@@ -186,7 +207,7 @@ export class Tank {
     }
 
     if (typeId === 'minnows') {
-      // Release 2 live minnows in open mid-water, away from immediate predator mouths
+      // Calculate safe open mid-water targets away from predators, then swim in from the nearest side edge
       const predators = alive.filter(
         (c) => c.speciesId === 'jellyfish' || c.speciesId === 'shark' || getSizeTier(c) >= 3,
       );
@@ -197,14 +218,13 @@ export class Tank {
         let bestScore = -1;
 
         for (let attempt = 0; attempt < 8; attempt++) {
-          const cx = 6 + Math.random() * Math.max(8, this.cols - 12);
+          const cx = 7 + Math.random() * Math.max(8, this.cols - 14);
           const cy = this.rows * (0.22 + Math.random() * 0.52);
           let minPredDist = Infinity;
           for (const p of predators) {
             const d = Math.hypot(cx - p.x, cy - p.y);
             if (d < minPredDist) minPredDist = d;
           }
-          // Prefer open water at least ~14 cells away from jaws
           const score = Math.min(minPredDist, 26);
           if (score > bestScore) {
             bestScore = score;
@@ -213,8 +233,18 @@ export class Tank {
           }
         }
 
-        const f = this.dropFood('minnows', clampX(bestX), clampY(bestY));
-        f.dir = bestX > this.cols / 2 ? -1 : 1;
+        const targetX = clampX(bestX);
+        const targetY = clampY(bestY);
+        const enterFromLeft = targetX < this.cols / 2;
+        const startX = enterFromLeft ? -1 - i * 2.5 : this.cols + i * 2.5;
+        const startY = clampY(targetY + (Math.random() - 0.5) * 3);
+
+        this.dropFood('minnows', startX, startY, {
+          dir: enterFromLeft ? 1 : -1,
+          entering: true,
+          entryTargetX: targetX,
+          entryTargetY: targetY,
+        });
       }
       return;
     }
@@ -320,9 +350,22 @@ export class Tank {
       }
 
       for (let i = this.foods.length - 1; i >= 0; i--) {
-        this.foods[i].ageSec += dt;
-        if (this.foods[i].ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
+        const f = this.foods[i];
+        const def = FOOD_TYPES[f.type];
+        f.ageSec += dt;
+        if (def?.expires && f.ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
           this.foods.splice(i, 1);
+          continue;
+        }
+        if (f.type === 'algae') {
+          f.settled = true;
+          f.y = this.rows - 2.1;
+          f.spreadAgeSec += dt;
+          if (f.spreadAgeSec >= f.nextSpreadSec) {
+            f.spreadAgeSec = 0;
+            f.nextSpreadSec = rollAlgaeSpreadSec();
+            tryReproduceAlgae(f, this);
+          }
         }
       }
 
@@ -401,6 +444,12 @@ export class Tank {
         y: +f.y.toFixed(2),
         dir: f.dir,
         ageSec: +f.ageSec.toFixed(1),
+        settled: f.settled,
+        spreadAgeSec: +f.spreadAgeSec.toFixed(1),
+        nextSpreadSec: Number.isFinite(f.nextSpreadSec) ? f.nextSpreadSec : null,
+        entering: f.entering,
+        entryTargetX: +f.entryTargetX.toFixed(2),
+        entryTargetY: +f.entryTargetY.toFixed(2),
       })),
     };
   }
@@ -437,18 +486,24 @@ export class Tank {
 
     this.foods = Array.isArray(data.foods)
       ? data.foods
-          .filter((f) => f && f.type)
+          .filter((f) => f && f.type && FOOD_TYPES[f.type])
           .slice(0, CONFIG.MAX_FOODS)
           .map((raw) => {
-            const f = createFood(
-              raw.type,
-              Math.max(3, Math.min(this.cols - 4, Number.isFinite(raw.x) ? raw.x : this.cols * 0.5)),
-              Math.max(2, Math.min(this.rows - 2.3, Number.isFinite(raw.y) ? raw.y : 5)),
-              this.cols,
-            );
-            f.dir = raw.dir === -1 ? -1 : 1;
-            f.ageSec = Number.isFinite(raw.ageSec) ? raw.ageSec : 0;
-            return f;
+            const entering = Boolean(raw.entering);
+            const fx = entering && Number.isFinite(raw.x)
+              ? raw.x
+              : Math.max(3, Math.min(this.cols - 4, Number.isFinite(raw.x) ? raw.x : this.cols * 0.5));
+            const fy = Math.max(2, Math.min(this.rows - 2.3, Number.isFinite(raw.y) ? raw.y : 5));
+            return createFood(raw.type, fx, fy, this.cols, {
+              dir: raw.dir === -1 ? -1 : 1,
+              ageSec: Number.isFinite(raw.ageSec) ? raw.ageSec : 0,
+              settled: Boolean(raw.settled),
+              spreadAgeSec: Number.isFinite(raw.spreadAgeSec) ? raw.spreadAgeSec : 0,
+              nextSpreadSec: Number.isFinite(raw.nextSpreadSec) ? raw.nextSpreadSec : undefined,
+              entering,
+              entryTargetX: Number.isFinite(raw.entryTargetX) ? raw.entryTargetX : fx,
+              entryTargetY: Number.isFinite(raw.entryTargetY) ? raw.entryTargetY : fy,
+            });
           })
       : [];
 
