@@ -29,12 +29,15 @@ export class TankUI {
     this.renderer = renderer;
     this.lastActiveSpeed = CONFIG.DEFAULT_SPEED;
     this.isMaximized = false;
+    this.popupTimer = null;
+    this.popupVisible = false;
 
     // DOM elements
     this.appShellEl = document.getElementById('app-shell');
     this.stageEl = document.getElementById('tank-stage');
     this.tankEl = document.getElementById('tank');
     this.inspectorEl = document.getElementById('inspector-card');
+    this.fullscreenPopupEl = document.getElementById('fullscreen-popup');
     this.rosterListEl = document.getElementById('roster-list');
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
@@ -145,10 +148,42 @@ export class TankUI {
     document.body.dataset.theme = resolved;
   }
 
+  showFullscreenPopup(creature) {
+    if (!this.isMaximized || !creature) return;
+    if (this.popupTimer) clearTimeout(this.popupTimer);
+
+    this.fullscreenPopupEl.innerHTML = this.buildInspectorMarkup(creature, false);
+    this.fullscreenPopupEl.classList.add('visible');
+    this.popupVisible = true;
+
+    this.popupTimer = setTimeout(() => {
+      this.hideFullscreenPopup({ clearSelection: true });
+    }, 4500);
+  }
+
+  hideFullscreenPopup({ clearSelection = false } = {}) {
+    if (this.popupTimer) {
+      clearTimeout(this.popupTimer);
+      this.popupTimer = null;
+    }
+    this.popupVisible = false;
+    this.fullscreenPopupEl.classList.remove('visible');
+    if (clearSelection) {
+      this.tank.selectedCreatureId = null;
+    }
+  }
+
   setFullscreen(enable) {
     this.isMaximized = enable;
     this.appShellEl.classList.toggle('fullscreen-tank', enable);
     this.fullscreenBtn.classList.toggle('active', enable);
+
+    if (enable) {
+      // Unselect any currently selected creature when entering fullscreen
+      this.hideFullscreenPopup({ clearSelection: true });
+    } else {
+      this.hideFullscreenPopup();
+    }
 
     // Sync with native Fullscreen API when available, falling back gracefully
     try {
@@ -161,6 +196,7 @@ export class TankUI {
       // Viewport-maximized mode still works without native fullscreen
     }
 
+    this.renderPanels();
     requestAnimationFrame(() => this.fitTankToViewport());
   }
 
@@ -177,6 +213,16 @@ export class TankUI {
       const { gx, gy } = this.pointerToGrid(e);
       const hit = this.tank.hitTestCreature(gx, gy);
       this.tank.selectedCreatureId = hit ? hit.id : null;
+
+      if (this.isMaximized) {
+        if (hit) {
+          this.showFullscreenPopup(hit);
+        } else {
+          this.hideFullscreenPopup({ clearSelection: true });
+        }
+        return;
+      }
+
       this.renderPanels();
     });
 
@@ -216,8 +262,10 @@ export class TankUI {
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement && this.isMaximized) {
         this.isMaximized = false;
+        this.hideFullscreenPopup();
         this.appShellEl.classList.remove('fullscreen-tank');
         this.fullscreenBtn.classList.remove('active');
+        this.renderPanels();
         requestAnimationFrame(() => this.fitTankToViewport());
       }
     });
@@ -265,6 +313,63 @@ export class TankUI {
     });
   }
 
+  buildInspectorMarkup(selected, includeActions = true) {
+    const sp = SPECIES[selected.speciesId];
+    const st = getStageDef(selected);
+    const hungerPct = Math.round((selected.hunger / st.maxHunger) * 100);
+    const hungerBarCls = hungerPct > 50 ? 'ok' : hungerPct > 25 ? 'warn' : 'danger';
+    const growthPct = Number.isFinite(selected.nextStageSec)
+      ? Math.min(100, Math.round((selected.stageAgeSec / selected.nextStageSec) * 100))
+      : 100;
+    const dietNames = sp.diet.map((d) => FOOD_TYPES[d]?.name || d).join(', ');
+    const stateLabel = selected.alive
+      ? selected.state.charAt(0).toUpperCase() + selected.state.slice(1)
+      : `Dead (${selected.causeOfDeath || 'deceased'})`;
+    const badgeCls = !selected.alive
+      ? 'dead'
+      : selected.state === 'hunting'
+        ? 'hunting'
+        : selected.state === 'fleeing'
+          ? 'fleeing'
+          : '';
+
+    const actionsHtml = includeActions
+      ? `<div class="inspector-actions">
+          <button type="button" class="btn btn-danger btn-xs" data-action="remove-creature" data-id="${escapeHtml(selected.id)}">Remove</button>
+        </div>`
+      : '';
+
+    return `
+      <div class="inspector-title">
+        <span>${sp.icon} ${escapeHtml(selected.name)}</span>
+        <span class="badge ${badgeCls}">${escapeHtml(stateLabel)}</span>
+      </div>
+      <div class="stat-row">
+        <span class="muted">${escapeHtml(sp.name)}</span>
+        <span>${STAGE_NAMES[selected.stage]} · Tier ${st.sizeTier}</span>
+      </div>
+      <div class="stat-row">
+        <span>Hunger</span>
+        <span>${hungerPct}% (${Math.ceil(selected.hunger)}/${st.maxHunger})</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill ${hungerBarCls}" style="width:${hungerPct}%"></div></div>
+      <div class="stat-row">
+        <span>Growth</span>
+        <span>${selected.stage >= 2 ? 'Max stage' : `${growthPct}% (${formatDuration(selected.nextStageSec - selected.stageAgeSec)} left)`}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill growth" style="width:${growthPct}%"></div></div>
+      <div class="stat-row">
+        <span class="muted">Diet</span>
+        <span>${escapeHtml(dietNames)}</span>
+      </div>
+      <div class="stat-row">
+        <span class="muted">Age · Meals</span>
+        <span>${formatDuration(selected.ageSec)} · ${selected.eatenCount}</span>
+      </div>
+      ${actionsHtml}
+    `;
+  }
+
   renderPanels() {
     this.applyTheme();
     this.updateCycleButton();
@@ -282,69 +387,30 @@ export class TankUI {
       document.title = '🪼 ASCII Fish Tank';
     }
 
-    if (this.isMaximized) return;
+    const selected = this.tank.creatures.find((c) => c.id === this.tank.selectedCreatureId);
+
+    if (this.isMaximized) {
+      if (this.popupVisible) {
+        if (selected) {
+          this.fullscreenPopupEl.innerHTML = this.buildInspectorMarkup(selected, false);
+        } else {
+          this.hideFullscreenPopup({ clearSelection: true });
+        }
+      }
+      return;
+    }
 
     this.rosterCountEl.textContent = `${this.tank.creatures.length} / ${CONFIG.MAX_CREATURES}`;
     this.clearDeadBtn.hidden = dead.length === 0;
 
     // Inspector Card
-    const selected = this.tank.creatures.find((c) => c.id === this.tank.selectedCreatureId);
     if (!selected) {
       this.inspectorEl.classList.add('empty');
       this.inspectorEl.innerHTML =
         '<p class="muted">Click a creature in the tank or roster to inspect its stats.</p>';
     } else {
       this.inspectorEl.classList.remove('empty');
-      const sp = SPECIES[selected.speciesId];
-      const st = getStageDef(selected);
-      const hungerPct = Math.round((selected.hunger / st.maxHunger) * 100);
-      const hungerBarCls = hungerPct > 50 ? 'ok' : hungerPct > 25 ? 'warn' : 'danger';
-      const growthPct = Number.isFinite(selected.nextStageSec)
-        ? Math.min(100, Math.round((selected.stageAgeSec / selected.nextStageSec) * 100))
-        : 100;
-      const dietNames = sp.diet.map((d) => FOOD_TYPES[d]?.name || d).join(', ');
-      const stateLabel = selected.alive
-        ? selected.state.charAt(0).toUpperCase() + selected.state.slice(1)
-        : `Dead (${selected.causeOfDeath || 'deceased'})`;
-      const badgeCls = !selected.alive
-        ? 'dead'
-        : selected.state === 'hunting'
-          ? 'hunting'
-          : selected.state === 'fleeing'
-            ? 'fleeing'
-            : '';
-
-      this.inspectorEl.innerHTML = `
-        <div class="inspector-title">
-          <span>${sp.icon} ${escapeHtml(selected.name)}</span>
-          <span class="badge ${badgeCls}">${escapeHtml(stateLabel)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="muted">${escapeHtml(sp.name)}</span>
-          <span>${STAGE_NAMES[selected.stage]} · Tier ${st.sizeTier}</span>
-        </div>
-        <div class="stat-row">
-          <span>Hunger</span>
-          <span>${hungerPct}% (${Math.ceil(selected.hunger)}/${st.maxHunger})</span>
-        </div>
-        <div class="bar-track"><div class="bar-fill ${hungerBarCls}" style="width:${hungerPct}%"></div></div>
-        <div class="stat-row">
-          <span>Growth</span>
-          <span>${selected.stage >= 2 ? 'Max stage' : `${growthPct}% (${formatDuration(selected.nextStageSec - selected.stageAgeSec)} left)`}</span>
-        </div>
-        <div class="bar-track"><div class="bar-fill growth" style="width:${growthPct}%"></div></div>
-        <div class="stat-row">
-          <span class="muted">Diet</span>
-          <span>${escapeHtml(dietNames)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="muted">Age · Meals</span>
-          <span>${formatDuration(selected.ageSec)} · ${selected.eatenCount}</span>
-        </div>
-        <div class="inspector-actions">
-          <button type="button" class="btn btn-danger btn-xs" data-action="remove-creature" data-id="${escapeHtml(selected.id)}">Remove</button>
-        </div>
-      `;
+      this.inspectorEl.innerHTML = this.buildInspectorMarkup(selected, true);
     }
 
     // Roster List
