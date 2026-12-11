@@ -754,7 +754,6 @@ html, body {
 .ray { color: rgba(186, 230, 253, 0.24); }                                /* Daylight sunbeams */
 .tw { color: rgba(251, 191, 36, 0.55); }                                  /* Twilight shimmer */
 .fl { color: #fcd34d; }                                                   /* Flakes */
-.pl { color: #f87171; font-weight: 700; }                                 /* Meat pellets */
 .al { color: #4ade80; font-weight: 700; }                                 /* Algae wafers */
 .ht { color: #fc8181; font-weight: 700; text-shadow: 0 0 6px #fc8181; }   /* Hunting alert */
 .flx { color: #fbd38d; font-weight: 700; }                                /* Fleeing cue */

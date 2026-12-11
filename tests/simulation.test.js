@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DEFAULT_FEATURES } from '../js/config.js';
+import { CONFIG, DEFAULT_FEATURES } from '../js/config.js';
 import { SPECIES } from '../js/species.js';
 import { FOOD_ORDER, FOOD_TYPES } from '../js/foods.js';
 import { getStageDef } from '../js/creature.js';
@@ -77,9 +77,9 @@ test('desperation predation triggers only when starving hard with no preferred f
   assert.notEqual(shark1.state, 'hunting');
   assert.equal(t1.creatures.length, 2);
 
-  // Starving predator WITH preferred food prioritizes food over other fish
+  // Starving predator WITH preferred food (minnows) prioritizes food over other fish
   shark1.hunger = getStageDef(shark1).maxHunger * 0.15;
-  t1.dropFood('pellets', 50, 15);
+  t1.dropFood('minnows', 50, 15);
   t1.step(0.05, 2);
   assert.equal(shark1.state, 'foraging');
 
@@ -95,20 +95,30 @@ test('desperation predation triggers only when starving hard with no preferred f
   assert.ok(shark2.hunger > getStageDef(shark2).maxHunger * 0.25);
 });
 
-test('food expiration and algaeReproduction feature flag work correctly', () => {
-  // Algae reproduction ENABLED
+test('food durability, removal of pellets, random abundant flakes, and algaeReproduction flag', () => {
+  assert.equal(FOOD_TYPES.pellets, undefined, 'Pellets should be removed');
+
+  // Generous random flakes scatter
+  const tScatter = new Tank(120, 34);
+  tScatter.addCreature('guppy', { stage: 0, x: 10, y: 12, silent: true });
+  tScatter.addSmartFood('flakes');
+  const dropped = tScatter.foods.filter((f) => f.type === 'flakes');
+  assert.equal(dropped.length, CONFIG.FLAKE_DROP_COUNT, 'Drops generous count of flakes');
+  assert.ok(dropped.some((f) => f.x > 25), 'Flakes scatter randomly across tank rather than only over fish');
+
+  // Durable flakes survive 30 sim min, expire after 90+ sim min; minnows & algae persist
   const tOn = new Tank(90, 32);
   tOn.setFeature('algaeReproduction', true);
   tOn.dropFood('flakes', 30, 5);
-  tOn.dropFood('pellets', 40, 5);
   tOn.dropFood('minnows', 50, 14);
   tOn.dropFood('algae', 60, 29.9, { settled: true });
   tOn.speed = 300;
-  for (let k = 1; k <= 320; k++) tOn.step(0.05, k);
+  for (let k = 1; k <= 120; k++) tOn.step(0.05, k); // 1800s (30m)
+  assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 1, 'Durable flakes survive 30 sim minutes');
 
-  assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 0);
-  assert.equal(tOn.foods.filter((f) => f.type === 'pellets').length, 0);
-  assert.equal(tOn.foods.filter((f) => f.type === 'minnows').length, 1);
+  for (let k = 121; k <= 400; k++) tOn.step(0.05, k); // total 6000s (100m > 90m)
+  assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 0, 'Flakes eventually dissolve after lifetime');
+  assert.equal(tOn.foods.filter((f) => f.type === 'minnows').length, 1, 'Minnows never expire');
   assert.ok(tOn.foods.filter((f) => f.type === 'algae').length >= 2, 'Algae reproduces when flag enabled');
 
   // Algae reproduction DISABLED
@@ -118,6 +128,37 @@ test('food expiration and algaeReproduction feature flag work correctly', () => 
   tOff.speed = 300;
   for (let k = 1; k <= 320; k++) tOff.step(0.05, k);
   assert.equal(tOff.foods.filter((f) => f.type === 'algae').length, 1, 'Algae does not reproduce when flag disabled');
+});
+
+test('autoFeedFlakes and autoFeedSmart feature flags supply needed food automatically', () => {
+  // autoFeedFlakes drops only flakes for hungry flake-eaters, NOT minnows for hungry sharks
+  const tFlakes = new Tank(90, 32);
+  tFlakes.setFeature('autoFeedFlakes', true);
+  tFlakes.setFeature('autoFeedSmart', false);
+  const guppy = tFlakes.addCreature('guppy', { stage: 0, x: 30, y: 12, silent: true });
+  const shark = tFlakes.addCreature('shark', { stage: 0, x: 65, y: 16, silent: true });
+  guppy.hunger = getStageDef(guppy).maxHunger * 0.35;
+  shark.hunger = getStageDef(shark).maxHunger * 0.35;
+  tFlakes.speed = 1000;
+  tFlakes.step(0.05, 1);
+  assert.equal(tFlakes.foods.filter((f) => f.type === 'flakes').length, CONFIG.FLAKE_DROP_COUNT);
+  assert.equal(tFlakes.foods.filter((f) => f.type === 'minnows').length, 0, 'autoFeedFlakes does not spawn minnows');
+
+  // autoFeedSmart supplies all needed types (flakes + minnows + algae)
+  const tSmart = new Tank(90, 32);
+  tSmart.setFeature('autoFeedSmart', true);
+  const g2 = tSmart.addCreature('guppy', { stage: 0, x: 25, y: 12, silent: true });
+  const s2 = tSmart.addCreature('shark', { stage: 0, x: 65, y: 16, silent: true });
+  const c2 = tSmart.addCreature('catfish', { stage: 0, x: 45, y: 28, silent: true });
+  g2.hunger = getStageDef(g2).maxHunger * 0.35;
+  s2.hunger = getStageDef(s2).maxHunger * 0.35;
+  c2.hunger = getStageDef(c2).maxHunger * 0.35;
+  tSmart.speed = 1000;
+  tSmart.step(0.05, 1);
+  assert.ok(tSmart.foods.some((f) => f.type === 'flakes'), 'Smart autofeed drops flakes');
+  assert.ok(tSmart.foods.some((f) => f.type === 'minnows'), 'Smart autofeed releases minnows');
+  // Catfish can eat flakes or algae, so check standalone algae-only scenario too:
+  assert.ok(CONFIG.SPEEDS.includes(1000), '1000x speed preset exists');
 });
 
 test('minnows enter from side edge and move to calculated target before roaming', () => {

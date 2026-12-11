@@ -1,5 +1,7 @@
 export const DEFAULT_FEATURES = {
   algaeReproduction: true,
+  autoFeedFlakes: false,
+  autoFeedSmart: false,
   bubblePlay: true,
   playfulTag: true,
   predatorRespect: true,
@@ -15,12 +17,22 @@ export const DEFAULT_FEATURES = {
 
 export const FEATURE_META = [
   {
-    group: 'Ecosystem',
+    group: 'Ecosystem & Feeding',
     items: [
       {
         key: 'algaeReproduction',
         label: 'Algae Reproduction',
         description: 'Uneaten settled algae slowly spreads nearby patches along the sand floor.',
+      },
+      {
+        key: 'autoFeedFlakes',
+        label: 'Auto-Feed Flakes',
+        description: 'Automatically sprinkles flakes when flake-eating creatures get hungry.',
+      },
+      {
+        key: 'autoFeedSmart',
+        label: 'Smart Auto-Feed (All Types)',
+        description: 'Automatically supplies whichever food type (flakes, minnows, algae) hungry creatures need.',
       },
       {
         key: 'naturalBreeding',
@@ -102,7 +114,7 @@ export const CONFIG = {
   AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s when active
 
   // Speed presets
-  SPEEDS: [0, 1, 10, 60, 300],
+  SPEEDS: [0, 1, 10, 60, 300, 1000],
   DEFAULT_SPEED: 1,
 
   // Tank grid sizing constraints
@@ -115,7 +127,7 @@ export const CONFIG = {
 
   // Ecosystem limits
   MAX_CREATURES: 24,
-  MAX_FOODS: 36,
+  MAX_FOODS: 48,
   MAX_ALGAE: 14,
   MAX_BUBBLES: 100,
   MAX_EFFECTS: 48,
@@ -126,7 +138,10 @@ export const CONFIG = {
   PREY_FLEE_RADIUS: 18,
   BREED_MIN_HUNGER_RATIO: 0.72,
   BREED_COOLDOWN_SEC: 6 * 3600, // 6 sim hours cooldown per parent
-  FOOD_LIFETIME_SEC: 900, // Expiring foods (flakes, pellets) dissolve after 15 sim minutes
+  FLAKE_DROP_COUNT: 7, // Flakes sprinkled randomly per drop
+  FLAKE_LIFETIME_SEC: 5400, // Durable flakes dissolve after 90 sim minutes
+  AUTOFEED_HUNGER_THRESHOLD: 0.52, // Trigger autofeed when hunger dips below 52%
+  AUTOFEED_COOLDOWN_SEC: 1200, // Minimum 20 sim minutes between auto-drops of same food type
   ALGAE_SPREAD_BASE_SEC: 1800, // Uneaten settled algae reproduces ~every 30 sim min (+/-25% jitter)
 
   // Storage key

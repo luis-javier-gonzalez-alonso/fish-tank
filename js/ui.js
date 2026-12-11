@@ -496,9 +496,8 @@ export class TankUI {
       }
       const key = e.key.toLowerCase();
       if (key === '1') { this.tank.addSmartFood('flakes'); this.onDirty(); }
-      else if (key === '2') { this.tank.addSmartFood('pellets'); this.onDirty(); }
-      else if (key === '3') { this.tank.addSmartFood('minnows'); this.onDirty(); }
-      else if (key === '4') { this.tank.addSmartFood('algae'); this.onDirty(); }
+      else if (key === '2') { this.tank.addSmartFood('minnows'); this.onDirty(); }
+      else if (key === '3') { this.tank.addSmartFood('algae'); this.onDirty(); }
       else if (key === 'd') this.advanceCycle();
       else if (key === 'c') {
         if (this.isConfigOpen()) this.closeConfig();

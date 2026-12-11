@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 
-export const FOOD_ORDER = ['flakes', 'pellets', 'minnows', 'algae'];
+export const FOOD_ORDER = ['flakes', 'minnows', 'algae'];
 
 export const FOOD_TYPES = {
   flakes: {
@@ -11,17 +11,8 @@ export const FOOD_TYPES = {
     nutrition: 2.2,
     behavior: 'float_drift',
     expires: true,
+    lifetimeSec: CONFIG.FLAKE_LIFETIME_SEC,
     symbols: ['*', '~', ','],
-  },
-  pellets: {
-    id: 'pellets',
-    name: 'Meat Pellets',
-    shortLabel: '+ Pellets',
-    colorClass: 'pl',
-    nutrition: 3.5,
-    behavior: 'sink_medium',
-    expires: true,
-    symbols: ['o', '§'],
   },
   minnows: {
     id: 'minnows',
@@ -117,7 +108,8 @@ export function updateFoods(tank, dt, tickCount) {
     }
 
     f.ageSec += dt;
-    if (def.expires && f.ageSec >= CONFIG.FOOD_LIFETIME_SEC) {
+    const lifetime = def.lifetimeSec ?? CONFIG.FLAKE_LIFETIME_SEC;
+    if (def.expires && f.ageSec >= lifetime) {
       foods.splice(i, 1);
       continue;
     }
@@ -127,14 +119,6 @@ export function updateFoods(tank, dt, tickCount) {
       f.y = Math.min(rows - 2.2, f.y + sinkRate);
       if (f.y < rows - 2.4) {
         f.x += Math.sin(tickCount * 0.07 + f.phase) * 0.08;
-      } else {
-        f.settled = true;
-      }
-      f.x = Math.max(2, Math.min(cols - 3, f.x));
-    } else if (def.behavior === 'sink_medium') {
-      if (f.y < rows - 2.2) {
-        f.y = Math.min(rows - 2.2, f.y + 0.095);
-        f.x += Math.sin(tickCount * 0.12 + f.phase) * 0.05;
       } else {
         f.settled = true;
       }
