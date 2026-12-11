@@ -543,6 +543,19 @@ export class TankUI {
       ? `<div class="stat-row"><span class="muted">Trait</span><span>${escapeHtml(selected.trait)}</span></div>`
       : '';
 
+    const agingSuffix =
+      selected.alive &&
+      this.tank.isFeatureEnabled('oldAgeDeath') &&
+      Number.isFinite(selected.maxLifespanSec) &&
+      selected.ageSec / selected.maxLifespanSec >= 0.8
+        ? ' (Aging)'
+        : '';
+
+    const decayRow =
+      !selected.alive && this.tank.isFeatureEnabled('autoCleanDead')
+        ? `<div class="stat-row"><span class="muted">Auto-clean</span><span>${formatDuration(Math.max(0, CONFIG.DEAD_DECAY_SEC - selected.deadAgeSec))} left</span></div>`
+        : '';
+
     const actionsHtml = includeActions
       ? `<div class="inspector-actions">
           <button type="button" class="btn btn-danger btn-xs" data-action="remove-creature" data-id="${escapeHtml(selected.id)}">Remove</button>
@@ -556,7 +569,7 @@ export class TankUI {
       </div>
       <div class="stat-row">
         <span class="muted">${escapeHtml(sp.name)}</span>
-        <span>${STAGE_NAMES[selected.stage]} · Tier ${st.sizeTier}</span>
+        <span>${STAGE_NAMES[selected.stage]}${agingSuffix} · Tier ${st.sizeTier}</span>
       </div>
       ${traitRow}
       <div class="stat-row">
@@ -569,6 +582,7 @@ export class TankUI {
         <span>${selected.stage >= 2 ? 'Max stage' : `${growthPct}% (${formatDuration(selected.nextStageSec - selected.stageAgeSec)} left)`}</span>
       </div>
       <div class="bar-track"><div class="bar-fill growth" style="width:${growthPct}%"></div></div>
+      ${decayRow}
       <div class="stat-row">
         <span class="muted">Diet</span>
         <span>${escapeHtml(dietNames)}</span>

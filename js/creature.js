@@ -21,6 +21,20 @@ export function rollNextStageSec(speciesId, stage) {
   return Math.max(60, Math.round(st.growthBaseSec * jitter));
 }
 
+export function rollMaxLifespanSec(speciesId) {
+  const sp = SPECIES[speciesId];
+  const baseSec = (sp?.lifespanDays ?? 7) * 86400;
+  const jitter = 1 + (Math.random() * 2 - 1) * CONFIG.LIFESPAN_JITTER;
+  return Math.max(86400, Math.round(baseSec * jitter));
+}
+
+export function rollBreedCooldownSec(speciesId) {
+  const sp = SPECIES[speciesId];
+  const baseSec = (sp?.breed?.cooldownHours ?? 24) * 3600;
+  const jitter = 1 + (Math.random() * 2 - 1) * CONFIG.BREED_COOLDOWN_JITTER;
+  return Math.max(3600, Math.round(baseSec * jitter));
+}
+
 function pickName(speciesId, existingNames) {
   const pool = CREATURE_NAMES[speciesId] || ['Fin'];
   const unused = pool.filter((n) => !existingNames.has(n));
@@ -63,9 +77,11 @@ export function createCreature(speciesId, tank, opts = {}) {
     dir: opts.dir === -1 || opts.dir === 1 ? opts.dir : (Math.random() < 0.5 ? -1 : 1),
     hunger: Math.max(0, Math.min(stageDef.maxHunger, initialHunger)),
     ageSec: opts.ageSec ?? 0,
+    maxLifespanSec: opts.maxLifespanSec ?? rollMaxLifespanSec(sp.id),
+    deadAgeSec: opts.deadAgeSec ?? 0,
     stageAgeSec: opts.stageAgeSec ?? 0,
     nextStageSec: opts.nextStageSec ?? rollNextStageSec(sp.id, stage),
-    breedCooldownSec: opts.breedCooldownSec ?? CONFIG.BREED_COOLDOWN_SEC * 0.35,
+    breedCooldownSec: opts.breedCooldownSec ?? Math.round(rollBreedCooldownSec(sp.id) * 0.35),
     alive: opts.alive ?? true,
     pulseTimer: 0,
     decisionTimer: Math.floor(Math.random() * 24),
@@ -137,7 +153,28 @@ export function setCreatureEmote(c, symbol, ticks = 28) {
 }
 
 export function updateCreatureBiology(c, dt, tank) {
-  if (!c.alive || dt <= 0) return;
+  if (dt <= 0) return;
+
+  // Auto-clean deceased creatures after natural decomposition period
+  if (!c.alive) {
+    if (tank.isFeatureEnabled('autoCleanDead')) {
+      c.deadAgeSec += dt;
+      if (c.deadAgeSec >= CONFIG.DEAD_DECAY_SEC) {
+        for (let b = 0; b < 4; b++) {
+          tank.spawnBubble(c.x + (Math.random() - 0.5) * 4, c.y + (Math.random() - 0.5) * 2);
+        }
+        // Natural nutrient cycle: occasionally fertilizes a small algae patch on the floor
+        if (tank.isFeatureEnabled('algaeReproduction') && Math.random() < 0.45) {
+          const algaeCount = tank.foods.filter((f) => f.type === 'algae').length;
+          if (algaeCount < CONFIG.MAX_ALGAE && tank.foods.length < CONFIG.MAX_FOODS) {
+            tank.dropFood('algae', c.x, tank.rows - 2.1, { settled: true });
+          }
+        }
+        tank.removeCreatureById(c.id);
+      }
+    }
+    return;
+  }
 
   const sp = SPECIES[c.speciesId];
   const st = getStageDef(c);
@@ -147,14 +184,29 @@ export function updateCreatureBiology(c, dt, tank) {
     c.breedCooldownSec = Math.max(0, c.breedCooldownSec - dt);
   }
 
-  // Hunger decay
-  const drainPerSec = (st.maxHunger / CONFIG.BASE_HUNGER_DRAIN_SECONDS) * sp.metabolism;
+  // Natural old-age mortality (by species with jitter)
+  if (tank.isFeatureEnabled('oldAgeDeath') && Number.isFinite(c.maxLifespanSec) && c.ageSec >= c.maxLifespanSec) {
+    c.alive = false;
+    c.state = 'dead';
+    c.causeOfDeath = 'old age';
+    c.deadAgeSec = 0;
+    c.pulseTimer = 0;
+    c.playTimer = 0;
+    c.restTimer = 0;
+    c.resonating = false;
+    return;
+  }
+
+  // Stage-aware hunger decay (fastingHours scales with species and size stage)
+  const fastingSec = (st.fastingHours || 24) * 3600;
+  const drainPerSec = st.maxHunger / fastingSec;
   c.hunger = Math.max(0, c.hunger - drainPerSec * dt);
 
   if (c.hunger <= 0) {
     c.alive = false;
     c.state = 'dead';
     c.causeOfDeath = 'starvation';
+    c.deadAgeSec = 0;
     c.pulseTimer = 0;
     c.playTimer = 0;
     c.restTimer = 0;
@@ -170,7 +222,7 @@ export function updateCreatureBiology(c, dt, tank) {
       c.stageAgeSec = 0;
       c.stage += 1;
       const newStage = getStageDef(c);
-      c.hunger = Math.min(newStage.maxHunger, hungerRatio * newStage.maxHunger + 2);
+      c.hunger = Math.min(newStage.maxHunger, hungerRatio * newStage.maxHunger + 1.5);
       c.nextStageSec = rollNextStageSec(c.speciesId, c.stage);
 
       for (let b = 0; b < 5; b++) {
@@ -186,22 +238,36 @@ export function updateCreatureBiology(c, dt, tank) {
 
 export function updateNaturalBreeding(tank, dt) {
   if (!tank.isFeatureEnabled('naturalBreeding')) return;
-  if (tank.creatures.length >= CONFIG.MAX_CREATURES) return;
+  if (tank.creatures.length >= CONFIG.MAX_CREATURES || dt <= 0) return;
 
-  // Scale check probability smoothly with dt (roughly ~1 chance per ~35 sim minutes when paired)
-  const pairChance = Math.min(0.25, dt / 2100);
-  if (pairChance <= 0) return;
+  // Count alive population per species to enforce gentle per-species balance
+  const speciesCounts = new Map();
+  for (const c of tank.creatures) {
+    if (!c.alive) continue;
+    speciesCounts.set(c.speciesId, (speciesCounts.get(c.speciesId) || 0) + 1);
+  }
 
   const eligible = tank.creatures.filter((c) => {
     if (!c.alive || c.stage < 1 || c.breedCooldownSec > 0) return false;
+    const sp = SPECIES[c.speciesId];
     const st = getStageDef(c);
-    return c.hunger / st.maxHunger >= CONFIG.BREED_MIN_HUNGER_RATIO;
+    const minRatio = sp.breed?.minHungerRatio ?? 0.72;
+    const maxPop = sp.breed?.maxNaturalPop ?? 8;
+    if ((speciesCounts.get(c.speciesId) || 0) >= maxPop) return false;
+    return c.hunger / st.maxHunger >= minRatio;
   });
 
   for (let i = 0; i < eligible.length; i++) {
     if (tank.creatures.length >= CONFIG.MAX_CREATURES) break;
     const a = eligible[i];
     if (a.breedCooldownSec > 0) continue;
+
+    const sp = SPECIES[a.speciesId];
+    const maxPop = sp.breed?.maxNaturalPop ?? 8;
+    if ((speciesCounts.get(a.speciesId) || 0) >= maxPop) continue;
+
+    const meanWaitSec = (sp.breed?.meanWaitHours ?? 2.0) * 3600;
+    const pairChance = Math.min(0.25, dt / meanWaitSec);
 
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j];
@@ -218,8 +284,9 @@ export function updateNaturalBreeding(tank, dt) {
           isBreedingBirth: true,
         });
         if (fry) {
-          a.breedCooldownSec = CONFIG.BREED_COOLDOWN_SEC * (0.85 + Math.random() * 0.3);
-          b.breedCooldownSec = CONFIG.BREED_COOLDOWN_SEC * (0.85 + Math.random() * 0.3);
+          a.breedCooldownSec = rollBreedCooldownSec(a.speciesId);
+          b.breedCooldownSec = rollBreedCooldownSec(b.speciesId);
+          speciesCounts.set(a.speciesId, (speciesCounts.get(a.speciesId) || 0) + 1);
           setCreatureEmote(a, '♥', 32);
           setCreatureEmote(b, '♥', 32);
           tank.spawnEffect(mx, my - 1.5, '♥', 'cr', 26);
@@ -240,13 +307,17 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     if (c.emoteTimer <= 0) c.emote = null;
   }
 
-  // Dead floating behavior
+  // Dead floating -> gentle sinking behavior (for bottom scavengers when autoCleanDead is on)
   if (!c.alive) {
     c.state = 'dead';
     c.vx *= 0.92;
     c.vy *= 0.92;
-    const floatTarget = c.speciesId === 'jellyfish' ? 5 : 3;
-    c.y += (floatTarget - c.y) * 0.035;
+    const hasScavengers =
+      tank.isFeatureEnabled('autoCleanDead') &&
+      c.deadAgeSec >= CONFIG.DEAD_FLOAT_SEC &&
+      tank.creatures.some((o) => o.alive && SPECIES[o.speciesId]?.isScavenger);
+    const targetY = hasScavengers ? bounds.maxY : (c.speciesId === 'jellyfish' ? 5 : 3);
+    c.y += (targetY - c.y) * 0.035;
     c.x += Math.sin(tickCount * 0.035 + c.phase) * 0.05;
     c.pulseTimer = 0;
     c.x = Math.max(bounds.minX, Math.min(bounds.maxX, c.x));
@@ -296,6 +367,28 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     }
   }
 
+  // 2b. Bottom scavengers (Catfish, Hermit Crabs) can clean up sunken deceased fish
+  let targetCarcass = null;
+  if (
+    sp.isScavenger &&
+    targetFoodIndex < 0 &&
+    tank.isFeatureEnabled('autoCleanDead') &&
+    hungerRatio <= forageMaxRatio
+  ) {
+    let bestCarcassDist = Infinity;
+    for (let i = 0; i < tank.creatures.length; i++) {
+      const dead = tank.creatures[i];
+      if (dead.alive || dead.id === c.id) continue;
+      if (dead.deadAgeSec < CONFIG.DEAD_FLOAT_SEC) continue;
+      if (dead.y < tank.rows * 0.65) continue;
+      const d = Math.hypot(dead.x - c.x, dead.y - c.y);
+      if (d < bestCarcassDist) {
+        bestCarcassDist = d;
+        targetCarcass = dead;
+      }
+    }
+  }
+
   // 3. Desperation Predation: ONLY when starving hard AND no preferred food is available
   let targetPrey = null;
   const canHuntNow =
@@ -319,7 +412,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   }
 
   // Cancel playful/resting states if survival or feeding calls
-  if (threat || targetFoodIndex >= 0 || targetPrey) {
+  if (threat || targetFoodIndex >= 0 || targetCarcass || targetPrey) {
     c.playTimer = 0;
     c.playPartnerId = null;
     c.restTimer = 0;
@@ -447,7 +540,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   // Determine primary AI state
   if (threat) {
     c.state = 'fleeing';
-  } else if (targetFoodIndex >= 0) {
+  } else if (targetFoodIndex >= 0 || targetCarcass) {
     c.state = 'foraging';
   } else if (targetPrey) {
     c.state = 'hunting';
@@ -488,6 +581,20 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     }
   }
 
+  // Scavenger carcass cleanup check
+  if (targetCarcass && !targetCarcass.alive && tank.creatures.includes(targetCarcass)) {
+    const cleanDist = Math.max(3.0, st.halfW * 0.85);
+    if (Math.hypot((targetCarcass.x - c.x) * 0.75, targetCarcass.y - c.y) < cleanDist) {
+      c.hunger = Math.min(st.maxHunger, c.hunger + 3.5);
+      c.eatenCount += 1;
+      for (let b = 0; b < 4; b++) {
+        tank.spawnBubble(targetCarcass.x + (Math.random() - 0.5) * 3, targetCarcass.y);
+      }
+      tank.removeCreatureById(targetCarcass.id);
+      targetCarcass = null;
+    }
+  }
+
   // Catch prey collision check (desperation predation)
   if (c.state === 'hunting' && targetPrey && targetPrey.alive) {
     const catchDist = Math.max(3.2, st.halfW * 0.75);
@@ -520,13 +627,13 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   if (sp.swimmingStyle === 'jellyfish') {
     updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, motionScale, tickCount, tank);
   } else if (sp.swimmingStyle === 'crab') {
-    updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, motionScale, tickCount, tank);
+    updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, isResting, motionScale, tickCount, tank);
   } else {
     updateFishMotion(
       c,
       sp,
       bounds,
-      { targetFoodIndex, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait },
+      { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait },
       motionScale,
       tickCount,
       tank,
@@ -585,7 +692,7 @@ function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threa
   }
 }
 
-function updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, motionScale, tickCount, tank) {
+function updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, isResting, motionScale, tickCount, tank) {
   const floorY = bounds.maxY;
 
   // Climb slightly when walking across a floor rock
@@ -610,6 +717,9 @@ function updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, mot
     const tf = tank.foods[targetFoodIndex];
     const dx = tf.x - c.x;
     desiredVx = Math.sign(dx || 1) * sp.burstSpeed * 0.85;
+  } else if (targetCarcass) {
+    const dx = targetCarcass.x - c.x;
+    desiredVx = Math.sign(dx || 1) * sp.burstSpeed * 0.82;
   } else {
     c.decisionTimer -= 1;
     if (c.decisionTimer <= 0 || Math.abs(c.targetX - c.x) < 3) {
@@ -634,7 +744,7 @@ function updateCrabMotion(c, sp, bounds, targetFoodIndex, threat, isResting, mot
 }
 
 function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
-  const { targetFoodIndex, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait } = ctx;
+  const { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, isResting, trait } = ctx;
   const minDepth = Math.max(bounds.minY, tank.rows * sp.depthRange[0]);
   const maxDepth = Math.min(bounds.maxY, tank.rows * sp.depthRange[1]);
   const speedBias = trait === 'Chill' ? 0.84 : trait === 'Playful' ? 1.08 : 1.0;
@@ -659,6 +769,13 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
     const dy = tf.y - c.y;
     const dist = Math.hypot(dx, dy) || 1;
     maxSpeed = sp.burstSpeed * 0.92;
+    desiredVx = (dx / dist) * maxSpeed;
+    desiredVy = (dy / dist) * maxSpeed * 0.7;
+  } else if (targetCarcass) {
+    const dx = targetCarcass.x - c.x;
+    const dy = targetCarcass.y - c.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    maxSpeed = sp.burstSpeed * 0.85;
     desiredVx = (dx / dist) * maxSpeed;
     desiredVy = (dy / dist) * maxSpeed * 0.7;
   } else if (targetPrey) {

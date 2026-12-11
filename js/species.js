@@ -6,7 +6,8 @@ export const SPECIES = {
     diet: ['flakes'],
     colorClass: 'ng',
     accentMap: { '°': 'se', '(': 'g', ')': 'g' },
-    metabolism: 1.05,
+    lifespanDays: 3.5,
+    breed: { cooldownHours: 8, meanWaitHours: 1.0, minHungerRatio: 0.70, maxNaturalPop: 12 },
     desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'school',
@@ -18,7 +19,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 1,
-        maxHunger: 16,
+        maxHunger: 8,
+        fastingHours: 14,
         growthBaseSec: 3.5 * 3600,
         halfW: 2,
         halfH: 1,
@@ -29,7 +31,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 1,
-        maxHunger: 20,
+        maxHunger: 11,
+        fastingHours: 18,
         growthBaseSec: 8 * 3600,
         halfW: 2,
         halfH: 1,
@@ -40,7 +43,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 24,
+        maxHunger: 14,
+        fastingHours: 22,
         growthBaseSec: Infinity,
         halfW: 3,
         halfH: 1,
@@ -59,7 +63,8 @@ export const SPECIES = {
     diet: ['flakes', 'algae'],
     colorClass: 'gd',
     accentMap: { '°': 'se', '}': 'gf', '{': 'gf', '´': 'gf', '`': 'gf', ',': 'gf' },
-    metabolism: 1.0,
+    lifespanDays: 7.0,
+    breed: { cooldownHours: 20, meanWaitHours: 1.8, minHungerRatio: 0.72, maxNaturalPop: 8 },
     desperationThreshold: 0.16,
     minHuntStage: 2,
     swimmingStyle: 'cruise',
@@ -72,7 +77,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 1,
-        maxHunger: 20,
+        maxHunger: 10,
+        fastingHours: 18,
         growthBaseSec: 4.5 * 3600,
         halfW: 3,
         halfH: 1,
@@ -83,7 +89,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 26,
+        maxHunger: 16,
+        fastingHours: 24,
         growthBaseSec: 11 * 3600,
         halfW: 4,
         halfH: 2,
@@ -110,7 +117,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 34,
+        maxHunger: 24,
+        fastingHours: 32,
         growthBaseSec: Infinity,
         halfW: 5,
         halfH: 2,
@@ -144,7 +152,8 @@ export const SPECIES = {
     icon: '🪼',
     diet: ['minnows'],
     colorClass: 'j',
-    metabolism: 1.0,
+    lifespanDays: 10.0,
+    breed: { cooldownHours: 36, meanWaitHours: 3.0, minHungerRatio: 0.75, maxNaturalPop: 5 },
     desperationThreshold: 0.28,
     minHuntStage: 0,
     swimmingStyle: 'jellyfish',
@@ -154,7 +163,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 2,
-        maxHunger: 20,
+        maxHunger: 14,
+        fastingHours: 18,
         growthBaseSec: 5 * 3600,
         halfW: 6,
         halfH: 4,
@@ -162,7 +172,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 25,
+        maxHunger: 22,
+        fastingHours: 24,
         growthBaseSec: 12 * 3600,
         halfW: 9,
         halfH: 6,
@@ -170,7 +181,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 4,
-        maxHunger: 35,
+        maxHunger: 32,
+        fastingHours: 34,
         growthBaseSec: Infinity,
         halfW: 11,
         halfH: 7,
@@ -186,10 +198,12 @@ export const SPECIES = {
     diet: ['algae', 'flakes'],
     colorClass: 'cf',
     accentMap: { '°': 'se', '~': 'cw', '=': 'cw', '{': 'cw', '}': 'cw' },
-    metabolism: 0.85,
+    lifespanDays: 8.0,
+    breed: { cooldownHours: 24, meanWaitHours: 2.0, minHungerRatio: 0.72, maxNaturalPop: 6 },
     desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'bottom',
+    isScavenger: true,
     canRest: true,
     baseSpeed: 0.24,
     burstSpeed: 0.44,
@@ -197,7 +211,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 1,
-        maxHunger: 20,
+        maxHunger: 10,
+        fastingHours: 22,
         growthBaseSec: 4.5 * 3600,
         halfW: 3,
         halfH: 1,
@@ -208,7 +223,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 28,
+        maxHunger: 16,
+        fastingHours: 30,
         growthBaseSec: 11 * 3600,
         halfW: 4,
         halfH: 1,
@@ -231,7 +247,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 36,
+        maxHunger: 22,
+        fastingHours: 40,
         growthBaseSec: Infinity,
         halfW: 6,
         halfH: 2,
@@ -266,7 +283,8 @@ export const SPECIES = {
     diet: ['minnows'],
     colorClass: 'sh',
     accentMap: { '°': 'se', '/': 'se', '\\': 'se' },
-    metabolism: 1.15,
+    lifespanDays: 12.0,
+    breed: { cooldownHours: 66, meanWaitHours: 5.0, minHungerRatio: 0.80, maxNaturalPop: 4 },
     desperationThreshold: 0.30,
     minHuntStage: 0,
     swimmingStyle: 'cruise',
@@ -276,7 +294,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 2,
-        maxHunger: 24,
+        maxHunger: 18,
+        fastingHours: 22,
         growthBaseSec: 6 * 3600,
         halfW: 4,
         halfH: 1,
@@ -299,7 +318,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 34,
+        maxHunger: 28,
+        fastingHours: 30,
         growthBaseSec: 14 * 3600,
         halfW: 5,
         halfH: 2,
@@ -326,7 +346,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 4,
-        maxHunger: 46,
+        maxHunger: 40,
+        fastingHours: 42,
         growthBaseSec: Infinity,
         halfW: 8,
         halfH: 2,
@@ -366,7 +387,8 @@ export const SPECIES = {
     diet: ['flakes'],
     colorClass: 'shs',
     accentMap: { '°': 'se', ',': 'cr', '>': 'gf', '<': 'gf' },
-    metabolism: 0.85,
+    lifespanDays: 5.0,
+    breed: { cooldownHours: 32, meanWaitHours: 2.5, minHungerRatio: 0.72, maxNaturalPop: 6 },
     desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'seahorse',
@@ -378,7 +400,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 1,
-        maxHunger: 16,
+        maxHunger: 8,
+        fastingHours: 14,
         growthBaseSec: 4 * 3600,
         halfW: 2,
         halfH: 1,
@@ -401,7 +424,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 1,
-        maxHunger: 22,
+        maxHunger: 11,
+        fastingHours: 18,
         growthBaseSec: 9 * 3600,
         halfW: 2,
         halfH: 2,
@@ -428,7 +452,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 28,
+        maxHunger: 14,
+        fastingHours: 22,
         growthBaseSec: Infinity,
         halfW: 3,
         halfH: 2,
@@ -468,10 +493,12 @@ export const SPECIES = {
     diet: ['algae', 'flakes'],
     colorClass: 'cr',
     accentMap: { 'o': 'se', '@': 'gd', 'V': 'gd', 'v': 'gd' },
-    metabolism: 0.80,
+    lifespanDays: 6.0,
+    breed: { cooldownHours: 22, meanWaitHours: 2.0, minHungerRatio: 0.72, maxNaturalPop: 6 },
     desperationThreshold: 0,
     minHuntStage: 99,
     swimmingStyle: 'crab',
+    isScavenger: true,
     canRest: true,
     baseSpeed: 0.17,
     burstSpeed: 0.34,
@@ -479,7 +506,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 1,
-        maxHunger: 18,
+        maxHunger: 10,
+        fastingHours: 22,
         growthBaseSec: 4.5 * 3600,
         halfW: 3,
         halfH: 1,
@@ -490,7 +518,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 24,
+        maxHunger: 16,
+        fastingHours: 30,
         growthBaseSec: 10 * 3600,
         halfW: 4,
         halfH: 1,
@@ -513,7 +542,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 2,
-        maxHunger: 32,
+        maxHunger: 22,
+        fastingHours: 40,
         growthBaseSec: Infinity,
         halfW: 5,
         halfH: 2,
@@ -549,7 +579,8 @@ export const SPECIES = {
     diet: ['flakes', 'minnows'],
     colorClass: 'mr',
     accentMap: { '°': 'se', '^': 'g', 'v': 'g', "'": 'g' },
-    metabolism: 0.90,
+    lifespanDays: 14.0,
+    breed: { cooldownHours: 72, meanWaitHours: 6.0, minHungerRatio: 0.80, maxNaturalPop: 4 },
     desperationThreshold: 0, // Gentle gliding giant, peaceful
     minHuntStage: 99,
     swimmingStyle: 'manta',
@@ -559,7 +590,8 @@ export const SPECIES = {
     stages: [
       {
         sizeTier: 2,
-        maxHunger: 24,
+        maxHunger: 18,
+        fastingHours: 24,
         growthBaseSec: 6 * 3600,
         halfW: 4,
         halfH: 1,
@@ -576,7 +608,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 3,
-        maxHunger: 34,
+        maxHunger: 28,
+        fastingHours: 34,
         growthBaseSec: 14 * 3600,
         halfW: 6,
         halfH: 2,
@@ -611,7 +644,8 @@ export const SPECIES = {
       },
       {
         sizeTier: 4,
-        maxHunger: 46,
+        maxHunger: 40,
+        fastingHours: 48,
         growthBaseSec: Infinity,
         halfW: 10,
         halfH: 2,

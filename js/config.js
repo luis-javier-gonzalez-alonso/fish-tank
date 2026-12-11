@@ -2,6 +2,8 @@ export const DEFAULT_FEATURES = {
   algaeReproduction: true,
   autoFeedFlakes: false,
   autoFeedSmart: false,
+  oldAgeDeath: true,
+  autoCleanDead: true,
   bubblePlay: true,
   playfulTag: true,
   predatorRespect: true,
@@ -22,7 +24,7 @@ export const FEATURE_META = [
       {
         key: 'algaeReproduction',
         label: 'Algae Reproduction',
-        description: 'Uneaten settled algae slowly spreads nearby patches along the sand floor.',
+        description: 'Uneaten settled algae slowly spreads along the sand floor (faster in daylight).',
       },
       {
         key: 'autoFeedFlakes',
@@ -37,7 +39,17 @@ export const FEATURE_META = [
       {
         key: 'naturalBreeding',
         label: 'Natural Breeding',
-        description: 'Two well-fed Adult/Elder fish of the same species can occasionally spawn a Juvenile fry.',
+        description: 'Well-fed Adult/Elder same-species pairs reproduce at species-balanced rhythms.',
+      },
+      {
+        key: 'oldAgeDeath',
+        label: 'Natural Lifespan (Old Age)',
+        description: 'Creatures live out species-specific lifespans (with random jitter) and pass away of old age.',
+      },
+      {
+        key: 'autoCleanDead',
+        label: 'Auto-Clean Deceased Fish',
+        description: 'Deceased fish naturally decompose over time (or get cleaned up by bottom scavengers).',
       },
       {
         key: 'extraSpecies',
@@ -132,17 +144,19 @@ export const CONFIG = {
   MAX_BUBBLES: 100,
   MAX_EFFECTS: 48,
 
-  // Growth, breeding & predation mechanics
+  // Growth, breeding, lifespan & predation mechanics
   GROWTH_MIN_HUNGER_RATIO: 0.30,
   GROWTH_JITTER: 0.25,
+  LIFESPAN_JITTER: 0.20, // +/- 20% lifespan jitter per creature
+  BREED_COOLDOWN_JITTER: 0.25, // +/- 25% breeding cooldown jitter
+  DEAD_FLOAT_SEC: 1.5 * 3600, // Floats ~1.5 sim hours before sinking for scavengers
+  DEAD_DECAY_SEC: 4 * 3600, // Auto-decomposes cleanly after ~4 sim hours
   PREY_FLEE_RADIUS: 18,
-  BREED_MIN_HUNGER_RATIO: 0.72,
-  BREED_COOLDOWN_SEC: 6 * 3600, // 6 sim hours cooldown per parent
   FLAKE_DROP_COUNT: 7, // Flakes sprinkled randomly per drop
   FLAKE_LIFETIME_SEC: 5400, // Durable flakes dissolve after 90 sim minutes
   AUTOFEED_HUNGER_THRESHOLD: 0.52, // Trigger autofeed when hunger dips below 52%
   AUTOFEED_COOLDOWN_SEC: 1200, // Minimum 20 sim minutes between auto-drops of same food type
-  ALGAE_SPREAD_BASE_SEC: 1800, // Uneaten settled algae reproduces ~every 30 sim min (+/-25% jitter)
+  ALGAE_SPREAD_BASE_SEC: 4.5 * 3600, // Balanced algae doubling ~4.5 sim hours (+/-25% jitter, daylight boosted)
 
   // Storage key
   STORAGE_KEY: 'ascii_fish_tank_v1',

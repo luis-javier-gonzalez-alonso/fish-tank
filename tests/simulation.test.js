@@ -108,6 +108,7 @@ test('food durability, removal of pellets, random abundant flakes, and algaeRepr
 
   // Durable flakes survive 30 sim min, expire after 90+ sim min; minnows & algae persist
   const tOn = new Tank(90, 32);
+  tOn.advanceToNextCycle(new Date('2026-06-01T22:00:00')); // Force daytime for faster photosynthesis check
   tOn.setFeature('algaeReproduction', true);
   tOn.dropFood('flakes', 30, 5);
   tOn.dropFood('minnows', 50, 14);
@@ -119,14 +120,18 @@ test('food durability, removal of pellets, random abundant flakes, and algaeRepr
   for (let k = 121; k <= 400; k++) tOn.step(0.05, k); // total 6000s (100m > 90m)
   assert.equal(tOn.foods.filter((f) => f.type === 'flakes').length, 0, 'Flakes eventually dissolve after lifetime');
   assert.equal(tOn.foods.filter((f) => f.type === 'minnows').length, 1, 'Minnows never expire');
-  assert.ok(tOn.foods.filter((f) => f.type === 'algae').length >= 2, 'Algae reproduces when flag enabled');
+
+  // Balanced algae spreads over several sim hours (not instantaneously)
+  tOn.speed = 1000;
+  for (let k = 1; k <= 700; k++) tOn.step(0.05, k); // +35,000s (~9.7h)
+  assert.ok(tOn.foods.filter((f) => f.type === 'algae').length >= 2, 'Algae reproduces over multi-hour window');
 
   // Algae reproduction DISABLED
   const tOff = new Tank(90, 32);
   tOff.setFeature('algaeReproduction', false);
   tOff.dropFood('algae', 60, 29.9, { settled: true });
-  tOff.speed = 300;
-  for (let k = 1; k <= 320; k++) tOff.step(0.05, k);
+  tOff.speed = 1000;
+  for (let k = 1; k <= 700; k++) tOff.step(0.05, k);
   assert.equal(tOff.foods.filter((f) => f.type === 'algae').length, 1, 'Algae does not reproduce when flag disabled');
 });
 
@@ -270,4 +275,83 @@ test('livingAtmosphere toggles sunbeams/night dust and FOOD_TYPES nutrition used
   for (const id of FOOD_ORDER) {
     assert.ok(Number.isFinite(FOOD_TYPES[id].nutrition));
   }
+});
+
+test('stage-scaled hunger endurance makes Elders last longer than Juveniles', () => {
+  const tank = new Tank(90, 32);
+  const juv = tank.addCreature('shark', { stage: 0, x: 30, y: 14, silent: true });
+  const elder = tank.addCreature('shark', { stage: 2, x: 60, y: 14, silent: true });
+  juv.hunger = getStageDef(juv).maxHunger;
+  elder.hunger = getStageDef(elder).maxHunger;
+
+  tank.setFeature('oldAgeDeath', false);
+  tank.speed = 1000;
+  // Advance 4 sim hours (288 ticks * 50s = 14400s) before Juvenile grows into Adult
+  for (let k = 1; k <= 288; k++) tank.step(0.05, k);
+
+  assert.equal(juv.stage, 0, 'Juvenile should still be stage 0 for direct comparison');
+  const juvPct = juv.hunger / getStageDef(juv).maxHunger;
+  const elderPct = elder.hunger / getStageDef(elder).maxHunger;
+  assert.ok(elderPct > juvPct + 0.07, `Elder (${elderPct.toFixed(2)}) should retain more hunger reserve than Juvenile (${juvPct.toFixed(2)})`);
+});
+
+test('oldAgeDeath triggers by species lifespan with jitter and respects feature flag', () => {
+  const t = new Tank(90, 32);
+  const guppies = [];
+  for (let i = 0; i < 6; i++) {
+    guppies.push(t.addCreature('guppy', { stage: 2, silent: true }));
+  }
+  const uniqueLifespans = new Set(guppies.map((g) => g.maxLifespanSec));
+  assert.ok(uniqueLifespans.size > 1, 'Lifespans should have random jitter');
+
+  // With oldAgeDeath OFF, creature survives past maxLifespanSec
+  const tImmortal = new Tank(90, 32);
+  tImmortal.setFeature('oldAgeDeath', false);
+  const gOff = tImmortal.addCreature('guppy', { stage: 2, ageSec: 10 * 86400, silent: true });
+  gOff.hunger = getStageDef(gOff).maxHunger;
+  tImmortal.speed = 1000;
+  tImmortal.step(0.05, 1);
+  assert.equal(gOff.alive, true, 'Creature should not die of old age when flag is disabled');
+
+  // With oldAgeDeath ON, creature passes away peacefully once ageSec >= maxLifespanSec
+  const tMortal = new Tank(90, 32);
+  tMortal.setFeature('oldAgeDeath', true);
+  tMortal.setFeature('autoCleanDead', false);
+  const gOn = tMortal.addCreature('guppy', { stage: 2, silent: true });
+  gOn.ageSec = gOn.maxLifespanSec + 10;
+  gOn.hunger = getStageDef(gOn).maxHunger;
+  tMortal.speed = 1;
+  tMortal.step(0.05, 1);
+  assert.equal(gOn.alive, false);
+  assert.equal(gOn.causeOfDeath, 'old age');
+});
+
+test('autoCleanDead decomposes deceased fish automatically and lets scavengers clean sunken fish', () => {
+  // Natural decomposition after DEAD_DECAY_SEC
+  const tDecay = new Tank(90, 32);
+  tDecay.setFeature('autoCleanDead', true);
+  const deadFish = tDecay.addCreature('guppy', { stage: 0, alive: false, silent: true });
+  assert.equal(tDecay.creatures.length, 1);
+  tDecay.speed = 1000;
+  for (let k = 1; k <= 320; k++) tDecay.step(0.05, k); // 16,000s > 14,400s (4h)
+  assert.equal(tDecay.creatures.includes(deadFish), false, 'Dead fish auto-cleans after decay window');
+
+  // When autoCleanDead is OFF, dead fish stays until manually cleared
+  const tKeep = new Tank(90, 32);
+  tKeep.setFeature('autoCleanDead', false);
+  tKeep.addCreature('guppy', { stage: 0, alive: false, silent: true });
+  tKeep.speed = 1000;
+  for (let k = 1; k <= 320; k++) tKeep.step(0.05, k);
+  assert.equal(tKeep.creatures.length, 1, 'Dead fish remains when autoCleanDead is off');
+
+  // Bottom scavenger cleans up sunken dead fish
+  const tScav = new Tank(90, 32);
+  tScav.setFeature('autoCleanDead', true);
+  const crab = tScav.addCreature('crab', { stage: 1, x: 40, y: 29, silent: true });
+  crab.hunger = getStageDef(crab).maxHunger * 0.4;
+  const sunken = tScav.addCreature('guppy', { stage: 0, x: 41, y: 29, alive: false, deadAgeSec: CONFIG.DEAD_FLOAT_SEC + 60, silent: true });
+  tScav.speed = 1;
+  for (let k = 1; k <= 20 && tScav.creatures.includes(sunken); k++) tScav.step(0.05, k);
+  assert.equal(tScav.creatures.includes(sunken), false, 'Scavenger cleans sunken dead fish');
+  assert.ok(crab.hunger > getStageDef(crab).maxHunger * 0.5, 'Scavenger gains nutrition from cleanup');
 });

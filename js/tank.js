@@ -3,6 +3,7 @@ import { SPECIES } from './species.js';
 import {
   FOOD_TYPES,
   createFood,
+  getAlgaeLightFactor,
   rollAlgaeSpreadSec,
   tryReproduceAlgae,
   updateFoods,
@@ -497,12 +498,14 @@ export class Tank {
       const dt = Math.min(step, remaining);
       remaining -= dt;
 
+      if (this.creatures.length === 0) break;
       const aliveList = this.creatures.filter((c) => c.alive);
-      if (aliveList.length === 0) break;
+      if (aliveList.length === 0 && !this.isFeatureEnabled('autoCleanDead')) break;
 
-      this.elapsedSec += dt;
-
-      this.updateAutoFeeders(dt, true);
+      if (aliveList.length > 0) {
+        this.elapsedSec += dt;
+        this.updateAutoFeeders(dt, true);
+      }
 
       for (const c of aliveList) {
         const sp = SPECIES[c.speciesId];
@@ -530,7 +533,8 @@ export class Tank {
           f.settled = true;
           f.y = this.rows - 2.1;
           if (this.isFeatureEnabled('algaeReproduction')) {
-            f.spreadAgeSec += dt;
+            const simDate = new Date(Date.now() - remaining * 1000);
+            f.spreadAgeSec += dt * getAlgaeLightFactor(this.getResolvedTheme(simDate));
             if (f.spreadAgeSec >= f.nextSpreadSec) {
               f.spreadAgeSec = 0;
               f.nextSpreadSec = rollAlgaeSpreadSec();
@@ -541,10 +545,13 @@ export class Tank {
       }
 
       for (const c of [...this.creatures]) {
+        if (!this.creatures.includes(c)) continue;
         updateCreatureBiology(c, dt, this);
       }
 
-      updateNaturalBreeding(this, dt);
+      if (aliveList.length > 0) {
+        updateNaturalBreeding(this, dt);
+      }
 
       for (const hunter of [...this.creatures]) {
         if (!hunter.alive || !this.creatures.includes(hunter)) continue;
@@ -609,6 +616,8 @@ export class Tank {
         dir: c.dir,
         hunger: +c.hunger.toFixed(4),
         ageSec: +c.ageSec.toFixed(1),
+        maxLifespanSec: Number.isFinite(c.maxLifespanSec) ? Math.round(c.maxLifespanSec) : null,
+        deadAgeSec: +c.deadAgeSec.toFixed(1),
         stageAgeSec: +c.stageAgeSec.toFixed(1),
         nextStageSec: Number.isFinite(c.nextStageSec) ? c.nextStageSec : null,
         breedCooldownSec: +c.breedCooldownSec.toFixed(1),
@@ -689,6 +698,8 @@ export class Tank {
         dir: raw.dir === -1 ? -1 : raw.dir === 1 ? 1 : undefined,
         hunger: Number.isFinite(raw.hunger) ? raw.hunger : undefined,
         ageSec: Number.isFinite(raw.ageSec) ? Math.max(0, raw.ageSec) : 0,
+        maxLifespanSec: Number.isFinite(raw.maxLifespanSec) ? Math.max(86400, raw.maxLifespanSec) : undefined,
+        deadAgeSec: Number.isFinite(raw.deadAgeSec) ? Math.max(0, raw.deadAgeSec) : 0,
         stageAgeSec: Number.isFinite(raw.stageAgeSec) ? Math.max(0, raw.stageAgeSec) : 0,
         nextStageSec: raw.nextStageSec === null ? Infinity : raw.nextStageSec,
         breedCooldownSec: Number.isFinite(raw.breedCooldownSec) ? Math.max(0, raw.breedCooldownSec) : undefined,

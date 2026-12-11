@@ -19,7 +19,7 @@ export const FOOD_TYPES = {
     name: 'Live Minnows',
     shortLabel: '+ Minnows',
     colorClass: 'f',
-    nutrition: 4.0,
+    nutrition: 4.5,
     behavior: 'swim_flee',
     expires: false,
   },
@@ -36,6 +36,12 @@ export const FOOD_TYPES = {
 };
 
 let nextFoodId = 1;
+
+export function getAlgaeLightFactor(theme) {
+  if (theme === 'day') return 1.25;
+  if (theme === 'twilight') return 0.9;
+  return 0.5;
+}
 
 export function rollAlgaeSpreadSec() {
   const jitter = 1 + (Math.random() * 2 - 1) * 0.25;
@@ -129,9 +135,10 @@ export function updateFoods(tank, dt, tickCount) {
         f.x += Math.sin(tickCount * 0.09 + f.phase) * 0.025;
       } else {
         f.settled = true;
-        // Uneaten settled algae gradually reproduces around itself when feature is enabled
+        // Uneaten settled algae gradually reproduces around itself (photosynthesis scales with daylight)
         if (tank.isFeatureEnabled('algaeReproduction')) {
-          f.spreadAgeSec += dt;
+          const lightFactor = getAlgaeLightFactor(tank.getResolvedTheme());
+          f.spreadAgeSec += dt * lightFactor;
           if (f.spreadAgeSec >= f.nextSpreadSec) {
             f.spreadAgeSec = 0;
             f.nextSpreadSec = rollAlgaeSpreadSec();
