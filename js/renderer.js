@@ -462,8 +462,8 @@ export class AsciiRenderer {
       sprite = c.dir >= 0 ? st.right : st.left;
     }
 
-    const baseCls = !c.alive ? 's' : c.state === 'hunting' ? 'ht' : sp.colorClass;
-    const accentMap = c.alive && c.state !== 'hunting' && useMultiColor ? sp.accentMap : null;
+    const baseCls = !c.alive ? 's' : sp.colorClass;
+    const accentMap = c.alive && useMultiColor ? sp.accentMap : null;
 
     const height = sprite.length;
     const width = sprite[0].length;
@@ -484,7 +484,7 @@ export class AsciiRenderer {
     const ox = Math.round(c.x);
     const oy = Math.round(c.y);
     const alive = c.alive;
-    const jc = alive ? (c.state === 'hunting' ? 'ht' : 'j') : 's';
+    const jc = alive ? 'j' : 's';
     const tc = alive ? 't' : 's';
     const gc = alive ? 'g' : 's';
     const ph = Math.floor(k / 8) % 2;

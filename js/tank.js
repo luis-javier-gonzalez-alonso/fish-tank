@@ -12,6 +12,7 @@ import {
   createCreature,
   getSizeTier,
   getStageDef,
+  selectMajorityPrey,
   updateCreatureBiology,
   updateCreatureMotionAndAI,
   updateNaturalBreeding,
@@ -564,10 +565,7 @@ export class Tank {
           hungerRatio <= sp.desperationThreshold &&
           !this.foods.some((f) => sp.diet.includes(f.type))
         ) {
-          const hunterTier = st.sizeTier;
-          const prey = this.creatures.find(
-            (other) => other.alive && other.id !== hunter.id && getSizeTier(other) < hunterTier,
-          );
+          const prey = selectMajorityPrey(hunter, this);
           if (prey && Math.random() < 0.08) {
             const preyTier = getSizeTier(prey);
             hunter.hunger = Math.min(st.maxHunger, hunter.hunger + preyTier * 5.5 + 4.5);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { CONFIG, DEFAULT_FEATURES } from '../js/config.js';
 import { SPECIES } from '../js/species.js';
 import { FOOD_ORDER, FOOD_TYPES } from '../js/foods.js';
-import { getStageDef } from '../js/creature.js';
+import { getStageDef, selectMajorityPrey } from '../js/creature.js';
 import { Tank } from '../js/tank.js';
 import { AsciiRenderer } from '../js/renderer.js';
 
@@ -354,4 +354,30 @@ test('autoCleanDead decomposes deceased fish automatically and lets scavengers c
   for (let k = 1; k <= 20 && tScav.creatures.includes(sunken); k++) tScav.step(0.05, k);
   assert.equal(tScav.creatures.includes(sunken), false, 'Scavenger cleans sunken dead fish');
   assert.ok(crab.hunger > getStageDef(crab).maxHunger * 0.5, 'Scavenger gains nutrition from cleanup');
+});
+
+test('predators prioritize majority prey species over closer lone species and keep normal body color', () => {
+  const tank = new Tank(100, 32);
+  const shark = tank.addCreature('shark', { stage: 2, x: 50, y: 15, silent: true });
+  // Lone Goldfish right next to the shark (pop 1)
+  const loneGoldfish = tank.addCreature('goldfish', { stage: 0, x: 53, y: 15, silent: true });
+  // Majority Neon Guppies farther away (pop 3)
+  const g1 = tank.addCreature('guppy', { stage: 0, x: 72, y: 15, silent: true });
+  tank.addCreature('guppy', { stage: 0, x: 80, y: 15, silent: true });
+  tank.addCreature('guppy', { stage: 0, x: 85, y: 15, silent: true });
+
+  const chosen = selectMajorityPrey(shark, tank);
+  assert.equal(chosen.id, g1.id, 'Predator should target nearest member of majority species instead of closer lone species');
+  assert.notEqual(chosen.id, loneGoldfish.id);
+
+  // Verify hunting shark does not switch its body color to ht
+  shark.hunger = getStageDef(shark).maxHunger * 0.12;
+  tank.step(0.05, 1);
+  assert.equal(shark.state, 'hunting');
+
+  const pre = { innerHTML: '' };
+  const renderer = new AsciiRenderer(pre);
+  renderer.render(tank, 7); // tick where blinking '!' is off so no 'ht' span appears at all
+  assert.ok(pre.innerHTML.includes('class="sh"'), 'Hunting shark keeps normal sh body color');
+  assert.ok(!pre.innerHTML.includes('class="ht"'), 'Hunting shark body does not turn ht red');
 });

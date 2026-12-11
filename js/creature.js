@@ -297,6 +297,37 @@ export function updateNaturalBreeding(tank, dt) {
   }
 }
 
+export function selectMajorityPrey(hunter, tank) {
+  const hunterTier = getSizeTier(hunter);
+  const speciesPop = new Map();
+  for (let i = 0; i < tank.creatures.length; i++) {
+    const o = tank.creatures[i];
+    if (!o.alive) continue;
+    speciesPop.set(o.speciesId, (speciesPop.get(o.speciesId) || 0) + 1);
+  }
+
+  let bestPrey = null;
+  let bestPop = -1;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < tank.creatures.length; i++) {
+    const other = tank.creatures[i];
+    if (!other.alive || other.id === hunter.id) continue;
+    if (getSizeTier(other) >= hunterTier) continue;
+
+    const pop = speciesPop.get(other.speciesId) || 1;
+    const dist = Math.hypot(other.x - hunter.x, other.y - hunter.y);
+
+    if (pop > bestPop || (pop === bestPop && dist < bestDist)) {
+      bestPop = pop;
+      bestDist = dist;
+      bestPrey = other;
+    }
+  }
+
+  return bestPrey;
+}
+
 export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   const sp = SPECIES[c.speciesId];
   const st = getStageDef(c);
@@ -398,17 +429,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     hungerRatio <= sp.desperationThreshold;
 
   if (canHuntNow) {
-    let bestPreyDist = Infinity;
-    for (let i = 0; i < tank.creatures.length; i++) {
-      const other = tank.creatures[i];
-      if (!other.alive || other.id === c.id) continue;
-      if (getSizeTier(other) >= myTier) continue;
-      const d = Math.hypot(other.x - c.x, other.y - c.y);
-      if (d < bestPreyDist) {
-        bestPreyDist = d;
-        targetPrey = other;
-      }
-    }
+    targetPrey = selectMajorityPrey(c, tank);
   }
 
   // Cancel playful/resting states if survival or feeding calls
