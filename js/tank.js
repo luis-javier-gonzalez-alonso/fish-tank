@@ -209,7 +209,7 @@ export class Tank {
     return f;
   }
 
-  addSmartFood(typeId) {
+  addSmartFood(typeId, customCount = null) {
     const alive = this.creatures.filter((c) => c.alive);
     const eaters = alive
       .filter((c) => SPECIES[c.speciesId].diet.includes(typeId))
@@ -224,7 +224,7 @@ export class Tank {
 
     if (typeId === 'flakes') {
       // Scatter a generous random pinch of flakes across the water surface
-      const count = CONFIG.FLAKE_DROP_COUNT;
+      const count = customCount ?? CONFIG.FLAKE_DROP_COUNT;
       const span = Math.max(10, this.cols - 12);
       for (let i = 0; i < count; i++) {
         const fx = clampX(6 + Math.random() * span);
@@ -240,8 +240,10 @@ export class Tank {
       const baseX = target
         ? clampX(target.x + (Math.random() - 0.5) * 14)
         : 10 + Math.random() * Math.max(10, this.cols - 20);
-      for (let i = 0; i < 2; i++) {
-        const fx = clampX(baseX + (i === 0 ? -3 : 3) + (Math.random() - 0.5) * 5);
+      const count = customCount ?? 2;
+      for (let i = 0; i < count; i++) {
+        const offset = (i - (count - 1) / 2) * 4;
+        const fx = clampX(baseX + offset + (Math.random() - 0.5) * 4);
         const fy = clampY(3.0 + Math.random() * 2.0);
         this.dropFood('algae', fx, fy);
       }
@@ -252,8 +254,9 @@ export class Tank {
       const predators = alive.filter(
         (c) => c.speciesId === 'jellyfish' || c.speciesId === 'shark' || getSizeTier(c) >= 3,
       );
+      const count = customCount ?? 2;
 
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < count; i++) {
         let bestX = 8 + Math.random() * Math.max(10, this.cols - 16);
         let bestY = this.rows * (0.25 + Math.random() * 0.45);
         let bestScore = -1;
@@ -373,13 +376,12 @@ export class Tank {
     const alive = this.creatures.filter((c) => c.alive);
     if (alive.length === 0) return;
 
-    const triggerFood = (typeId) => {
+    const triggerFood = (typeId, hungryCount = 1) => {
       if (this.autoFeedCooldowns[typeId] > 0) return;
       this.autoFeedCooldowns[typeId] = CONFIG.AUTOFEED_COOLDOWN_SEC;
+      const amount = typeId === 'flakes' ? CONFIG.FLAKE_DROP_COUNT : (hungryCount >= 2 ? 3 : 2);
       if (isOffline) {
-        // Offline drop places food directly inside the tank without edge-entry animation
-        const count = typeId === 'flakes' ? CONFIG.FLAKE_DROP_COUNT : 2;
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < amount; i++) {
           this.dropFood(
             typeId,
             6 + Math.random() * Math.max(10, this.cols - 12),
@@ -388,13 +390,13 @@ export class Tank {
           );
         }
       } else {
-        this.addSmartFood(typeId);
+        this.addSmartFood(typeId, amount);
       }
     };
 
-    const hasFoodType = (typeId) => this.foods.some((f) => f.type === typeId);
-    const hungryNeedsType = (typeId) =>
-      alive.some((c) => {
+    const countFoodType = (typeId) => this.foods.filter((f) => f.type === typeId).length;
+    const hungryForType = (typeId) =>
+      alive.filter((c) => {
         const sp = SPECIES[c.speciesId];
         if (!sp.diet.includes(typeId)) return false;
         const st = getStageDef(c);
@@ -402,26 +404,28 @@ export class Tank {
       });
 
     if (smartOn) {
-      // Supply each needed food type when hungry creatures of that diet have no food available
-      const ordered = ['flakes', 'minnows', 'algae'];
+      // Prioritize each creature's primary diet first (algae for bottom dwellers, minnows for predators, flakes for surface feeders)
+      const ordered = ['algae', 'minnows', 'flakes'];
       for (const typeId of ordered) {
-        if (!hasFoodType(typeId) && hungryNeedsType(typeId)) {
-          // Avoid dropping flakes if the only hungry creature prefers algae and algae is already present
-          const actuallyUnfed = alive.some((c) => {
-            const sp = SPECIES[c.speciesId];
-            if (!sp.diet.includes(typeId)) return false;
-            const st = getStageDef(c);
-            if (c.hunger / st.maxHunger > CONFIG.AUTOFEED_HUNGER_THRESHOLD) return false;
-            return !sp.diet.some((d) => hasFoodType(d));
-          });
-          if (actuallyUnfed) {
-            triggerFood(typeId);
-          }
+        const minReserve = typeId === 'flakes' ? 1 : 0;
+        if (countFoodType(typeId) > minReserve) continue;
+
+        const needThis = alive.filter((c) => {
+          const sp = SPECIES[c.speciesId];
+          if (sp.diet[0] !== typeId) return false;
+          const st = getStageDef(c);
+          if (c.hunger / st.maxHunger > CONFIG.AUTOFEED_HUNGER_THRESHOLD) return false;
+          return !sp.diet.some((d) => countFoodType(d) > (d === 'flakes' ? 1 : 0));
+        });
+
+        if (needThis.length > 0) {
+          triggerFood(typeId, needThis.length);
         }
       }
     } else if (flakesOn) {
-      if (!hasFoodType('flakes') && hungryNeedsType('flakes')) {
-        triggerFood('flakes');
+      const hungryFlakeEaters = hungryForType('flakes');
+      if (countFoodType('flakes') <= 1 && hungryFlakeEaters.length > 0) {
+        triggerFood('flakes', hungryFlakeEaters.length);
       }
     }
   }

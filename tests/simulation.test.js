@@ -250,8 +250,9 @@ test('naturalBreeding flag spawns Juvenile fry only when enabled', () => {
     b1.hunger = getStageDef(b1).maxHunger;
     tOn.step(0.05, k);
   }
-  assert.ok(tOn.creatures.length >= 3, 'Well-fed adult pair should spawn a Juvenile fry');
+  assert.ok(tOn.creatures.length >= 4, 'Well-fed guppy pair spawns multi-offspring clutch (2-4 fry)');
   assert.equal(tOn.creatures[2].stage, 0);
+  assert.equal(tOn.creatures[3].stage, 0);
 });
 
 test('livingAtmosphere toggles sunbeams/night dust and FOOD_TYPES nutrition used offline', () => {

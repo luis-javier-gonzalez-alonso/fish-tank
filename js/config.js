@@ -149,13 +149,15 @@ export const CONFIG = {
   GROWTH_JITTER: 0.25,
   LIFESPAN_JITTER: 0.20, // +/- 20% lifespan jitter per creature
   BREED_COOLDOWN_JITTER: 0.25, // +/- 25% breeding cooldown jitter
+  BREED_PROXIMITY_RADIUS: 16, // Distance within which ready mates can breed
+  COURTSHIP_RADIUS: 34, // Distance at which ready mates gently drift toward each other
   DEAD_FLOAT_SEC: 1.5 * 3600, // Floats ~1.5 sim hours before sinking for scavengers
   DEAD_DECAY_SEC: 4 * 3600, // Auto-decomposes cleanly after ~4 sim hours
   PREY_FLEE_RADIUS: 18,
   FLAKE_DROP_COUNT: 7, // Flakes sprinkled randomly per drop
   FLAKE_LIFETIME_SEC: 5400, // Durable flakes dissolve after 90 sim minutes
-  AUTOFEED_HUNGER_THRESHOLD: 0.52, // Trigger autofeed when hunger dips below 52%
-  AUTOFEED_COOLDOWN_SEC: 1200, // Minimum 20 sim minutes between auto-drops of same food type
+  AUTOFEED_HUNGER_THRESHOLD: 0.64, // Trigger autofeed when hunger dips below 64% (healthy breeding range)
+  AUTOFEED_COOLDOWN_SEC: 600, // Minimum 10 sim minutes between auto-drops of same food type
   ALGAE_SPREAD_BASE_SEC: 4.5 * 3600, // Balanced algae doubling ~4.5 sim hours (+/-25% jitter, daylight boosted)
 
   // Storage key
