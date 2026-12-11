@@ -1,4 +1,4 @@
-import { CONFIG, DEFAULT_FEATURES } from './config.js';
+import { CONFIG, DEFAULT_FEATURES, getVisualPaceScale } from './config.js';
 import { SPECIES } from './species.js';
 import {
   FOOD_TYPES,
@@ -35,6 +35,8 @@ export class Tank {
     this.elapsedSec = 0;
     this.speed = CONFIG.DEFAULT_SPEED;
     this.timeOfDaySec = getLocalTimeOfDaySec(); // Advances automatically with simulation time
+    this.visualTick = 0; // Continuous animation clock scaled by pace (drives seaweed, waves, tentacles, bubbles)
+    this.bubblerAccum = 0;
     this.selectedCreatureId = null;
     this.features = { ...DEFAULT_FEATURES };
     this.audio = null;
@@ -75,7 +77,7 @@ export class Tank {
     }
   }
 
-  initStarterEcosystem() {
+  clearTank() {
     this.creatures = [];
     this.foods = [];
     this.bubbles = [];
@@ -84,6 +86,11 @@ export class Tank {
     this.selectedCreatureId = null;
     this.recentNewcomerId = null;
     this.recentNewcomerTimer = 0;
+    this.autoFeedCooldowns = { flakes: 0, minnows: 0, algae: 0 };
+  }
+
+  initStarterEcosystem() {
+    this.clearTank();
 
     this.addCreature('jellyfish', { stage: 1, name: 'Aurelia', x: this.cols * 0.5, y: this.rows * 0.42, silent: true });
     this.addCreature('guppy', { stage: 0, name: 'Pip', x: this.cols * 0.28, y: this.rows * 0.35, silent: true });
@@ -553,16 +560,19 @@ export class Tank {
     if (this.speed === 0) return;
 
     const simDt = Math.max(0, Math.min(realDtSec, 2)) * this.speed;
+    const paceScale = getVisualPaceScale(this.speed);
 
     if (this.recentNewcomerTimer > 0) {
-      this.recentNewcomerTimer -= 1;
+      this.recentNewcomerTimer = Math.max(0, this.recentNewcomerTimer - paceScale);
       if (this.recentNewcomerTimer <= 0) this.recentNewcomerId = null;
     }
 
-    const motionScale = this.speed <= 1 ? 1 : Math.min(2.2, 1 + Math.log10(this.speed) * 0.4);
+    // Substep visual movement cleanly (1..4 smooth sub-iterations) so fish, food, bubbles & seaweed all speed up fluidly
+    const visualSubsteps = Math.max(1, Math.round(paceScale));
+    const subMove = paceScale / visualSubsteps;
 
     if (this.speed >= 3600) {
-      // High-speed simulation (1h/s, 1d/s): substep biology cleanly so ecosystem stays accurate & stable
+      // High-speed simulation (1h/s, 12h/s): substep biology cleanly so ecosystem stays accurate & stable
       let remaining = simDt;
       const maxSub = CONFIG.HIGH_SPEED_SUBSTEP_SEC;
       while (remaining > 0) {
@@ -570,14 +580,18 @@ export class Tank {
         remaining -= subDt;
         this.stepCoarseBiology(subDt);
       }
-      // Keep visual movement & food animation lively every frame
-      updateFoods(this, 0, tickCount);
-      for (const c of [...this.creatures]) {
-        if (!this.creatures.includes(c)) continue;
-        updateCreatureMotionAndAI(c, motionScale, tickCount, this);
+
+      for (let s = 0; s < visualSubsteps; s++) {
+        this.visualTick += subMove;
+        updateFoods(this, 0, this.visualTick, subMove);
+        for (const c of [...this.creatures]) {
+          if (!this.creatures.includes(c)) continue;
+          updateCreatureMotionAndAI(c, subMove, this.visualTick, this);
+        }
+        this.stepBubblesAndEffects(subMove);
       }
     } else {
-      // Standard spatial simulation (1s/s, 1m/s)
+      // Standard & medium-fast spatial simulation (1s/s, 1m/s, 10m/s)
       this.timeOfDaySec = (this.timeOfDaySec + simDt) % 86400;
       const aliveAny = this.creatures.some((c) => c.alive);
       if (aliveAny) {
@@ -585,46 +599,61 @@ export class Tank {
       }
 
       this.updateAutoFeeders(simDt, false);
-      updateFoods(this, simDt, tickCount);
 
-      for (const c of [...this.creatures]) {
-        if (!this.creatures.includes(c)) continue;
-        updateCreatureBiology(c, simDt, this);
-      }
+      const subDt = simDt / visualSubsteps;
+      for (let s = 0; s < visualSubsteps; s++) {
+        this.visualTick += subMove;
+        updateFoods(this, subDt, this.visualTick, subMove);
 
-      updateNaturalBreeding(this, simDt, false);
+        for (const c of [...this.creatures]) {
+          if (!this.creatures.includes(c)) continue;
+          updateCreatureBiology(c, subDt, this);
+        }
 
-      for (const c of [...this.creatures]) {
-        if (!this.creatures.includes(c)) continue;
-        updateCreatureMotionAndAI(c, motionScale, tickCount, this);
+        updateNaturalBreeding(this, subDt, false);
+
+        for (const c of [...this.creatures]) {
+          if (!this.creatures.includes(c)) continue;
+          updateCreatureMotionAndAI(c, subMove, this.visualTick, this);
+        }
+
+        this.stepBubblesAndEffects(subMove);
       }
     }
+  }
 
-    // Air-stone rock bubbler stream (when livingAtmosphere enabled)
-    if (this.isFeatureEnabled('livingAtmosphere') && this.decor.length > 0 && tickCount % 9 === 0) {
-      const rock = this.decor.find((d) => d.kind === 'rock') || this.decor[0];
-      this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3);
-      if (this.audio && this.isFeatureEnabled('ambientAudio') && Math.random() < 0.08) {
-        this.audio.playBubble(0.85);
+  stepBubblesAndEffects(stepScale) {
+    // Air-stone rock bubbler stream scaled by visual pace
+    if (this.isFeatureEnabled('livingAtmosphere') && this.decor.length > 0) {
+      this.bubblerAccum += stepScale;
+      if (this.bubblerAccum >= 9) {
+        this.bubblerAccum -= 9;
+        const rock = this.decor.find((d) => d.kind === 'rock') || this.decor[0];
+        this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3);
+        if (this.audio && this.isFeatureEnabled('ambientAudio') && Math.random() < 0.08) {
+          this.audio.playBubble(0.85);
+        }
       }
     }
 
     // Ambient floor bubbles
-    if (Math.random() < Math.min(0.18, 0.06 + this.cols / 1400)) {
+    if (Math.random() < Math.min(0.25, (0.06 + this.cols / 1400) * stepScale)) {
       this.spawnBubble(2 + Math.floor(Math.random() * (this.cols - 4)), this.rows - 2);
     }
+
+    const vt = this.visualTick;
     this.bubbles = this.bubbles.filter((b) => {
-      b.y -= 0.22;
-      b.x += Math.sin(tickCount * 0.18 + b.y) * 0.12;
+      b.y -= 0.22 * stepScale;
+      b.x += Math.sin(vt * 0.18 + b.y) * 0.12 * stepScale;
       return b.y >= 1.2;
     });
 
     // Update ephemeral visual micro-effects
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const ef = this.effects[i];
-      ef.life -= 1;
+      ef.life -= stepScale;
       if (ef.ch === '♥' || ef.ch === '★') {
-        ef.y -= 0.06;
+        ef.y -= 0.06 * stepScale;
       }
       if (ef.life <= 0) {
         this.effects.splice(i, 1);

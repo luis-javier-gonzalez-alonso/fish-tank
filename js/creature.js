@@ -721,7 +721,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
 function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, courtshipTarget, motionScale, tickCount, tank) {
   const st = getStageDef(c);
   const hungerRatio = c.hunger / st.maxHunger;
-  if (c.pulseTimer > 0) c.pulseTimer -= 1;
+  if (c.pulseTimer > 0) c.pulseTimer = Math.max(0, c.pulseTimer - motionScale);
   c.decisionTimer -= motionScale;
 
   if (c.decisionTimer <= 0) {

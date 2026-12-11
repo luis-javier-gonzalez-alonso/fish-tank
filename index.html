@@ -19,8 +19,9 @@
           <button type="button" class="btn speed-btn" data-speed="0" title="Pause (Space)">❚❚</button>
           <button type="button" class="btn speed-btn active" data-speed="1" title="Real-time: 1 second per second">1s/s</button>
           <button type="button" class="btn speed-btn" data-speed="60" title="1 minute per second (60×)">1m/s</button>
+          <button type="button" class="btn speed-btn" data-speed="600" title="10 minutes per second (600×)">10m/s</button>
           <button type="button" class="btn speed-btn" data-speed="3600" title="1 hour per second (3600×)">1h/s</button>
-          <button type="button" class="btn speed-btn" data-speed="86400" title="1 day per second (86400×)">1d/s</button>
+          <button type="button" class="btn speed-btn" data-speed="43200" title="12 hours per second (half day/s)">12h/s</button>
         </div>
 
         <button type="button" id="btn-cycle" class="btn" title="Shift ongoing cycle to next phase (D)">Go to Night</button>
@@ -35,6 +36,8 @@
         <button type="button" id="btn-exit-fullscreen" class="btn exit-fullscreen-btn" title="Exit Fullscreen (Esc / F)">Exit Fullscreen</button>
         <div id="fullscreen-popup" class="inspector-card fullscreen-popup" aria-live="polite"></div>
         <div id="fullscreen-feed-bar" class="fullscreen-feed-bar" role="group" aria-label="Feed creatures"></div>
+        <div id="tank-days" class="tank-corner-pill tank-days" title="Simulated days passed">Day 0</div>
+        <button type="button" id="btn-reset-tank" class="btn tank-corner-pill tank-reset-btn" title="Clear all fish, food, bubbles, and reset days">Reset</button>
       </div>
 
       <aside id="side-panel" class="side-panel" aria-label="Tank Roster and Inspector">

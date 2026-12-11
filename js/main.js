@@ -19,9 +19,9 @@ const markDirty = () => {
 
 const ui = new TankUI(tank, markDirty);
 
-// Restore saved tank or seed starter ecosystem
+// Restore saved tank or seed starter ecosystem on first-ever visit
 const loaded = loadTank(tank);
-if (!loaded || tank.creatures.length === 0) {
+if (!loaded) {
   tank.initStarterEcosystem();
   saveTank(tank);
 } else {
@@ -35,7 +35,7 @@ let lastFrameMs = Date.now();
 let accumulatorMs = 0;
 let hiddenAtMs = null;
 
-renderer.render(tank, tickCount);
+renderer.render(tank, tank.visualTick);
 ui.renderPanels();
 dirty = false;
 
@@ -58,7 +58,8 @@ function frame() {
       if (stepped || dirty) {
         ui.applyTheme();
         ui.updateCycleButton();
-        renderer.render(tank, tickCount);
+        ui.updateDaysCounter();
+        renderer.render(tank, tank.visualTick);
         dirty = false;
         if (tickCount % 5 === 0) {
           ui.renderPanels();
@@ -68,7 +69,7 @@ function frame() {
         }
       }
     } else if (dirty) {
-      renderer.render(tank, tickCount);
+      renderer.render(tank, tank.visualTick);
       ui.renderPanels();
       dirty = false;
     }
@@ -94,7 +95,7 @@ document.addEventListener('visibilitychange', () => {
       saveTank(tank);
     }
     dirty = true;
-    renderer.render(tank, tickCount);
+    renderer.render(tank, tank.visualTick);
     ui.renderPanels();
   }
 });

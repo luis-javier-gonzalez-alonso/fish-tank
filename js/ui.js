@@ -46,6 +46,8 @@ export class TankUI {
     this.inspectorEl = document.getElementById('inspector-card');
     this.fullscreenPopupEl = document.getElementById('fullscreen-popup');
     this.fullscreenFeedBarEl = document.getElementById('fullscreen-feed-bar');
+    this.tankDaysEl = document.getElementById('tank-days');
+    this.resetTankBtn = document.getElementById('btn-reset-tank');
     this.rosterListEl = document.getElementById('roster-list');
     this.rosterCountEl = document.getElementById('roster-count');
     this.clearDeadBtn = document.getElementById('btn-clear-dead');
@@ -168,9 +170,18 @@ export class TankUI {
     if (document.body.dataset.theme !== resolved) {
       document.body.dataset.theme = resolved;
     }
-    const pace = this.tank.speed >= 86400 ? 'rapid' : this.tank.speed >= 3600 ? 'fast' : 'normal';
+    const pace = this.tank.speed >= 43200 ? 'rapid' : this.tank.speed >= 3600 ? 'fast' : 'normal';
     if (document.body.dataset.cyclePace !== pace) {
       document.body.dataset.cyclePace = pace;
+    }
+  }
+
+  updateDaysCounter() {
+    if (!this.tankDaysEl) return;
+    const days = Math.floor(this.tank.elapsedSec / 86400);
+    const label = `Day ${days}`;
+    if (this.tankDaysEl.textContent !== label) {
+      this.tankDaysEl.textContent = label;
     }
   }
 
@@ -430,6 +441,19 @@ export class TankUI {
       }
     });
 
+    // Half-hidden Reset button: clears all fish, food, bubbles, and resets days to 0
+    this.resetTankBtn.addEventListener('click', () => {
+      this.renamingId = null;
+      this.tank.clearTank();
+      this.hideFullscreenPopup({ clearSelection: true });
+      saveTank(this.tank);
+      this.lastInspectorHtml = '';
+      this.lastRosterHtml = '';
+      this.lastFullscreenFeedSig = '';
+      this.renderPanels();
+      this.onDirty();
+    });
+
     // Clear dead
     this.clearDeadBtn.addEventListener('click', () => {
       this.tank.clearDeadCreatures();
@@ -626,6 +650,7 @@ export class TankUI {
   renderPanels() {
     this.applyTheme();
     this.updateCycleButton();
+    this.updateDaysCounter();
 
     const alive = this.tank.creatures.filter((c) => c.alive);
     const dead = this.tank.creatures.filter((c) => !c.alive);

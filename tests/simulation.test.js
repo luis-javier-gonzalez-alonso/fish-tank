@@ -123,22 +123,22 @@ test('food durability, removal of pellets, random abundant flakes, and algaeRepr
   assert.equal(tOn.foods.filter((f) => f.type === 'minnows').length, 1, 'Minnows never expire');
 
   // Balanced algae spreads over several sim hours (not instantaneously)
-  tOn.speed = 86400; // 1d/s (4320s/tick)
-  for (let k = 1; k <= 12; k++) tOn.step(0.05, k); // +14.4 sim hours
+  tOn.speed = 43200; // 12h/s (2160s/tick)
+  for (let k = 1; k <= 24; k++) tOn.step(0.05, k); // +14.4 sim hours
   assert.ok(tOn.foods.filter((f) => f.type === 'algae').length >= 2, 'Algae reproduces over multi-hour window');
 
   // Algae reproduction DISABLED
   const tOff = new Tank(90, 32);
   tOff.setFeature('algaeReproduction', false);
   tOff.dropFood('algae', 60, 29.9, { settled: true });
-  tOff.speed = 86400;
-  for (let k = 1; k <= 12; k++) tOff.step(0.05, k);
+  tOff.speed = 43200;
+  for (let k = 1; k <= 24; k++) tOff.step(0.05, k);
   assert.equal(tOff.foods.filter((f) => f.type === 'algae').length, 1, 'Algae does not reproduce when flag disabled');
 });
 
 test('autoFeedFlakes and autoFeedSmart feature flags supply needed food automatically', () => {
-  // Verify exact new speed presets: Pause, 1s/s, 1m/s, 1h/s, 1d/s
-  assert.deepEqual(CONFIG.SPEEDS, [0, 1, 60, 3600, 86400]);
+  // Verify exact evenly spaced speed presets: Pause, 1s/s, 1m/s, 10m/s, 1h/s, 12h/s
+  assert.deepEqual(CONFIG.SPEEDS, [0, 1, 60, 600, 3600, 43200]);
 
   // autoFeedFlakes drops only flakes for hungry flake-eaters, NOT minnows for hungry sharks
   const tFlakes = new Tank(90, 32);
@@ -237,7 +237,7 @@ test('day/night cycle advances automatically with passing simulation time and su
   assert.equal(restored.getResolvedTheme(), 'day');
 });
 
-test('1d/s rapid simulation stays biologically stable over 10 simulated days', () => {
+test('12h/s rapid simulation stays biologically stable and visibly accelerates fish, food, bubbles, and seaweed', () => {
   const tank = new Tank(100, 32);
   tank.setFeature('autoFeedSmart', true);
   tank.setFeature('oldAgeDeath', true);
@@ -248,15 +248,45 @@ test('1d/s rapid simulation stays biologically stable over 10 simulated days', (
   tank.addCreature('shark', { stage: 0, silent: true });
   tank.addCreature('shark', { stage: 0, silent: true });
 
-  tank.speed = 86400; // 1 day per real second (200 ticks = 10 sim days)
+  // Compare visual pace: 1 tick at 1s/s vs 1 tick at 12h/s
+  const tSlow = new Tank(100, 32);
+  tSlow.spawnBubble(50, 25);
+  tSlow.dropFood('flakes', 50, 5);
+  tSlow.speed = 1;
+  tSlow.step(0.05, 1);
+
+  const tFast = new Tank(100, 32);
+  tFast.spawnBubble(50, 25);
+  tFast.dropFood('flakes', 50, 5);
+  tFast.speed = 43200;
+  tFast.step(0.05, 1);
+
+  assert.ok(tFast.visualTick > tSlow.visualTick * 3, 'Seaweed/wave visualTick advances much faster at 12h/s');
+  assert.ok(tFast.bubbles[0].y < tSlow.bubbles[0].y, 'Bubbles rise faster at 12h/s');
+  assert.ok(tFast.foods[0].y > tSlow.foods[0].y, 'Flakes sink faster at 12h/s');
+
+  tank.speed = 43200; // 12 hours per real second (400 ticks = 10 sim days)
   const seenThemes = new Set();
-  for (let k = 1; k <= 200; k++) {
+  for (let k = 1; k <= 400; k++) {
     tank.step(0.05, k);
     seenThemes.add(tank.getResolvedTheme());
   }
-  assert.ok(seenThemes.has('day') && seenThemes.has('night'), 'Rapid 1d/s cycles through day and night');
-  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'guppy').length > 0, 'Guppies survive 10 days at 1d/s');
-  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'shark').length > 0, 'Sharks survive 10 days at 1d/s');
+  assert.ok(seenThemes.has('day') && seenThemes.has('night'), 'Rapid 12h/s cycles through day and night');
+  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'guppy').length > 0, 'Guppies survive 10 days at 12h/s');
+  assert.ok(tank.creatures.filter((c) => c.alive && c.speciesId === 'shark').length > 0, 'Sharks survive 10 days at 12h/s');
+
+  // Verify clearTank (Reset button) wipes all fish, food, bubbles, effects, and resets days to 0
+  tank.dropFood('algae', 40, 28, { settled: true });
+  tank.spawnBubble(40, 20);
+  tank.spawnEffect(40, 15, '♥', 'cr', 10);
+  assert.ok(Math.floor(tank.elapsedSec / 86400) >= 9, 'Days passed accumulated before reset');
+
+  tank.clearTank();
+  assert.equal(tank.creatures.length, 0);
+  assert.equal(tank.foods.length, 0);
+  assert.equal(tank.bubbles.length, 0);
+  assert.equal(tank.effects.length, 0);
+  assert.equal(tank.elapsedSec, 0);
 });
 
 test('naturalBreeding flag spawns Juvenile fry only when enabled', () => {

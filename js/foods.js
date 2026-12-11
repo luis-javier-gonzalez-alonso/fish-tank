@@ -101,7 +101,7 @@ export function tryReproduceAlgae(parent, tank) {
   return null;
 }
 
-export function updateFoods(tank, dt, tickCount) {
+export function updateFoods(tank, dt, visualTick, moveScale = 1) {
   const { foods, creatures, cols, rows } = tank;
   const aliveCreatures = creatures.filter((c) => c.alive);
 
@@ -113,30 +113,32 @@ export function updateFoods(tank, dt, tickCount) {
       continue;
     }
 
-    f.ageSec += dt;
-    const lifetime = def.lifetimeSec ?? CONFIG.FLAKE_LIFETIME_SEC;
-    if (def.expires && f.ageSec >= lifetime) {
-      foods.splice(i, 1);
-      continue;
+    if (dt > 0) {
+      f.ageSec += dt;
+      const lifetime = def.lifetimeSec ?? CONFIG.FLAKE_LIFETIME_SEC;
+      if (def.expires && f.ageSec >= lifetime) {
+        foods.splice(i, 1);
+        continue;
+      }
     }
 
     if (def.behavior === 'float_drift') {
-      const sinkRate = f.y < rows - 2.3 ? 0.032 : 0;
+      const sinkRate = f.y < rows - 2.3 ? 0.032 * moveScale : 0;
       f.y = Math.min(rows - 2.2, f.y + sinkRate);
       if (f.y < rows - 2.4) {
-        f.x += Math.sin(tickCount * 0.07 + f.phase) * 0.08;
+        f.x += Math.sin(visualTick * 0.07 + f.phase) * 0.08 * moveScale;
       } else {
         f.settled = true;
       }
       f.x = Math.max(2, Math.min(cols - 3, f.x));
     } else if (def.behavior === 'sink_bottom') {
       if (f.y < rows - 2.1) {
-        f.y = Math.min(rows - 2.1, f.y + 0.16);
-        f.x += Math.sin(tickCount * 0.09 + f.phase) * 0.025;
+        f.y = Math.min(rows - 2.1, f.y + 0.16 * moveScale);
+        f.x += Math.sin(visualTick * 0.09 + f.phase) * 0.025 * moveScale;
       } else {
         f.settled = true;
         // Uneaten settled algae gradually reproduces around itself (photosynthesis scales with daylight)
-        if (tank.isFeatureEnabled('algaeReproduction')) {
+        if (dt > 0 && tank.isFeatureEnabled('algaeReproduction')) {
           const lightFactor = getAlgaeLightFactor(tank.getResolvedTheme());
           f.spreadAgeSec += dt * lightFactor;
           if (f.spreadAgeSec >= f.nextSpreadSec) {
@@ -156,10 +158,10 @@ export function updateFoods(tank, dt, tickCount) {
         if (dist <= 1.5) {
           f.entering = false;
         } else {
-          const entrySpeed = 0.30;
+          const entrySpeed = 0.30 * moveScale;
           f.dir = dx >= 0 ? 1 : -1;
           f.x += (dx / dist) * entrySpeed;
-          f.y += (dy / dist) * entrySpeed + Math.sin(tickCount * 0.16 + f.phase) * 0.03;
+          f.y += (dy / dist) * entrySpeed + Math.sin(visualTick * 0.16 + f.phase) * 0.03 * moveScale;
           f.y = Math.max(2.5, Math.min(rows - 2.3, f.y));
           continue;
         }
@@ -189,9 +191,9 @@ export function updateFoods(tank, dt, tickCount) {
         if (f.x > cols - 9 && fd > 0) fd = -1;
         f.dir = fd;
         sp = 0.25;
-        let vf = Math.sign(dy || 0.1) * 0.05;
-        if (f.y > rows - 4.5 && vf > 0) vf = -0.06;
-        if (f.y < 4.5 && vf < 0) vf = 0.05;
+        let vf = Math.sign(dy || 0.1) * 0.05 * moveScale;
+        if (f.y > rows - 4.5 && vf > 0) vf = -0.06 * moveScale;
+        if (f.y < 4.5 && vf < 0) vf = 0.05 * moveScale;
         f.y += vf;
       }
 
@@ -203,13 +205,13 @@ export function updateFoods(tank, dt, tickCount) {
         const sy = f.y - o.y;
         const sd = Math.hypot(sx, sy);
         if (sd > 0 && sd < 3.4) {
-          f.x += (sx / sd) * 0.08;
-          f.y += (sy / sd) * 0.05;
+          f.x += (sx / sd) * 0.08 * moveScale;
+          f.y += (sy / sd) * 0.05 * moveScale;
         }
       }
 
-      f.x += f.dir * sp;
-      f.y += Math.sin(tickCount * 0.12 + f.phase) * 0.045;
+      f.x += f.dir * sp * moveScale;
+      f.y += Math.sin(visualTick * 0.12 + f.phase) * 0.045 * moveScale;
 
       if (f.x <= 4) {
         f.x = 4;

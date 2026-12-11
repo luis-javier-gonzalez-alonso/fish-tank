@@ -126,8 +126,8 @@ export const CONFIG = {
   HIGH_SPEED_SUBSTEP_SEC: 180, // Max 3 sim min per biological substep at 1h/s & 1d/s
   AUTOSAVE_INTERVAL_TICKS: 40, // Save every 2s when active
 
-  // Speed presets (sim seconds per real second): Pause, 1s/s, 1m/s, 1h/s, 1d/s
-  SPEEDS: [0, 1, 60, 3600, 86400],
+  // Speed presets (sim seconds per real second): Pause, 1s/s, 1m/s, 10m/s, 1h/s, 12h/s
+  SPEEDS: [0, 1, 60, 600, 3600, 43200],
   DEFAULT_SPEED: 1,
 
   // Tank grid sizing constraints
@@ -166,6 +166,16 @@ export const CONFIG = {
 };
 
 export const STAGE_NAMES = ['Juvenile', 'Adult', 'Elder'];
+
+// Smooth visual pace multiplier so fish, food, bubbles, waves, and seaweed all accelerate evenly with speed
+export function getVisualPaceScale(speed) {
+  if (speed <= 0) return 0;
+  if (speed <= 1) return 1;
+  if (speed <= 60) return 1.65;
+  if (speed <= 600) return 2.35;
+  if (speed <= 3600) return 3.15;
+  return 4.1;
+}
 
 export const CREATURE_NAMES = {
   guppy: ['Pip', 'Zip', 'Glint', 'Spark', 'Lumi', 'Nibble', 'Flick', 'Azure', 'Dot', 'Fizz'],
