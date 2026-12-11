@@ -203,46 +203,6 @@ html, body {
   display: inline-flex;
 }
 
-/* Half-hidden corner overlays (Days passed & Reset tank) */
-.tank-corner-pill {
-  position: absolute;
-  bottom: 8px;
-  z-index: 25;
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  line-height: 1.3;
-  background: rgba(6, 17, 23, 0.52);
-  border: 1px solid rgba(42, 96, 110, 0.35);
-  color: var(--text-muted);
-  opacity: 0.26;
-  transition: opacity 0.22s ease, border-color 0.22s ease, color 0.22s ease, background-color 0.22s ease;
-}
-
-.tank-corner-pill:hover,
-.tank-corner-pill:focus-visible {
-  opacity: 0.92;
-  color: var(--text-main);
-  border-color: var(--border-bright);
-  background: rgba(8, 21, 28, 0.85);
-}
-
-.tank-days {
-  left: 10px;
-  cursor: default;
-}
-
-.tank-reset-btn {
-  right: 10px;
-}
-
-.tank-reset-btn:hover,
-.tank-reset-btn:focus-visible {
-  color: #fff;
-  border-color: var(--danger);
-  background: rgba(245, 101, 101, 0.28);
-}
-
 /* Top Bar */
 .top-bar {
   display: flex;
@@ -275,11 +235,54 @@ html, body {
   white-space: nowrap;
 }
 
+/* Subtle half-hidden Days counter + Reset in the top bar */
+.brand-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(42, 96, 110, 0.35);
+  opacity: 0.34;
+  transition: opacity 0.22s ease;
+}
+
+.brand-quiet:hover,
+.brand-quiet:focus-within {
+  opacity: 0.95;
+}
+
+.tank-days {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.tank-reset-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: rgba(42, 96, 110, 0.45);
+}
+
+.tank-reset-btn:hover,
+.tank-reset-btn:focus-visible {
+  color: #fff;
+  border-color: var(--danger);
+  background: rgba(245, 101, 101, 0.24);
+}
+
 .top-controls {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+#btn-cycle {
+  min-width: calc(11ch + 18px);
+  text-align: center;
 }
 
 /* Buttons */
@@ -737,10 +740,38 @@ html, body {
 }
 
 .roster-meta {
+  display: inline-grid;
+  grid-template-columns: 1.8ch 2.4ch 4.2ch;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
   font-size: 10px;
   color: var(--text-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+
+.roster-status {
+  text-align: center;
+  font-weight: 700;
+}
+
+.roster-status.hunt { color: #fc8181; }
+.roster-status.flee { color: var(--warn); }
+.roster-status.play { color: var(--accent-strong); }
+.roster-status.rest { color: #a78bfa; }
+.roster-status.dead { color: #a0aec0; }
+
+.roster-tier {
+  text-align: right;
+}
+
+.roster-hunger {
+  text-align: right;
+}
+
+.roster-hunger.warn { color: var(--warn); }
+.roster-hunger.danger { color: #fc8181; font-weight: 700; }
 
 .muted {
   color: var(--text-muted);

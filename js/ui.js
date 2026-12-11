@@ -33,11 +33,11 @@ export class TankUI {
     this.popupVisible = false;
     this.renamingId = null;
 
-    // DOM diffing caches to avoid unnecessary innerHTML churn
-    this.lastFullscreenFeedSig = '';
-    this.lastInspectorHtml = '';
-    this.lastRosterHtml = '';
-    this.lastPopupHtml = '';
+    // DOM diffing caches (null = invalidated, avoids '' === '' skip when emptying lists)
+    this.lastFullscreenFeedSig = null;
+    this.lastInspectorHtml = null;
+    this.lastRosterHtml = null;
+    this.lastPopupHtml = null;
 
     // DOM elements
     this.appShellEl = document.getElementById('app-shell');
@@ -302,7 +302,7 @@ export class TankUI {
 
   startRename(id) {
     this.renamingId = id;
-    this.lastInspectorHtml = '';
+    this.lastInspectorHtml = null;
     this.renderPanels();
     const input = this.inspectorEl.querySelector('.rename-input');
     if (input) {
@@ -316,8 +316,8 @@ export class TankUI {
     this.renamingId = null;
     this.tank.renameCreature(id, value);
     saveTank(this.tank);
-    this.lastInspectorHtml = '';
-    this.lastRosterHtml = '';
+    this.lastInspectorHtml = null;
+    this.lastRosterHtml = null;
     this.renderPanels();
   }
 
@@ -410,7 +410,7 @@ export class TankUI {
       this.tank.setFeature(input.dataset.feature, input.checked);
       saveTank(this.tank);
       this.syncControls();
-      this.lastInspectorHtml = '';
+      this.lastInspectorHtml = null;
       this.renderPanels();
       this.onDirty();
     });
@@ -420,7 +420,7 @@ export class TankUI {
       saveTank(this.tank);
       this.renderConfigModal();
       this.syncControls();
-      this.lastInspectorHtml = '';
+      this.lastInspectorHtml = null;
       this.renderPanels();
       this.onDirty();
     });
@@ -441,15 +441,15 @@ export class TankUI {
       }
     });
 
-    // Half-hidden Reset button: clears all fish, food, bubbles, and resets days to 0
+    // Half-hidden Reset button: clears all fish, food, bubbles, roster list, and resets days to 0
     this.resetTankBtn.addEventListener('click', () => {
       this.renamingId = null;
       this.tank.clearTank();
       this.hideFullscreenPopup({ clearSelection: true });
       saveTank(this.tank);
-      this.lastInspectorHtml = '';
-      this.lastRosterHtml = '';
-      this.lastFullscreenFeedSig = '';
+      this.lastInspectorHtml = null;
+      this.lastRosterHtml = null;
+      this.lastFullscreenFeedSig = null;
       this.renderPanels();
       this.onDirty();
     });
@@ -498,7 +498,7 @@ export class TankUI {
       } else if (e.key === 'Escape') {
         e.preventDefault();
         this.renamingId = null;
-        this.lastInspectorHtml = '';
+        this.lastInspectorHtml = null;
         this.renderPanels();
       }
     });
@@ -708,7 +708,7 @@ export class TankUI {
           this.lastInspectorHtml = nextHtml;
         }
       }
-    } else if (this.lastInspectorHtml === '') {
+    } else if (this.lastInspectorHtml === null) {
       // First render of rename input
       this.inspectorEl.classList.remove('empty');
       const editHtml = this.buildInspectorMarkup(selected, true);
@@ -716,28 +716,50 @@ export class TankUI {
       this.lastInspectorHtml = editHtml;
     }
 
-    // Roster List (diffed before DOM write to preserve scroll & clicks)
+    // Roster List (diffed before DOM write to preserve scroll & clicks; fixed columns prevent shifting)
     const rosterHtml = this.tank.creatures
       .map((c) => {
         const sp = SPECIES[c.speciesId];
         const st = getStageDef(c);
         const pct = Math.round((c.hunger / st.maxHunger) * 100);
         const isSel = c.id === this.tank.selectedCreatureId;
-        const statusTag = !c.alive
-          ? '☠'
-          : c.state === 'hunting'
-            ? '⚠ HUNT'
-            : c.state === 'fleeing'
-              ? '! FLEE'
-              : c.state === 'playing'
-                ? '♪ PLAY'
-                : c.state === 'resting'
-                  ? 'z REST'
-                  : `${pct}%`;
+
+        let statusIcon = '';
+        let statusCls = '';
+        let statusTitle = 'Cruising';
+        if (!c.alive) {
+          statusIcon = '☠';
+          statusCls = 'dead';
+          statusTitle = `Dead (${c.causeOfDeath || 'deceased'})`;
+        } else if (c.state === 'hunting') {
+          statusIcon = '⚠';
+          statusCls = 'hunt';
+          statusTitle = 'Hunting';
+        } else if (c.state === 'fleeing') {
+          statusIcon = '!';
+          statusCls = 'flee';
+          statusTitle = 'Fleeing';
+        } else if (c.state === 'playing') {
+          statusIcon = '♪';
+          statusCls = 'play';
+          statusTitle = 'Playing';
+        } else if (c.state === 'resting') {
+          statusIcon = 'z';
+          statusCls = 'rest';
+          statusTitle = 'Resting';
+        }
+
+        const hungerCls = !c.alive ? '' : pct <= 25 ? 'danger' : pct <= 50 ? 'warn' : '';
+        const hungerText = c.alive ? `${pct}%` : '—';
+
         return `
           <li class="roster-item ${isSel ? 'selected' : ''} ${c.alive ? '' : 'dead'}" data-id="${escapeHtml(c.id)}">
             <span class="roster-name">${sp.icon} ${escapeHtml(c.name)}</span>
-            <span class="roster-meta">T${st.sizeTier} · ${statusTag}</span>
+            <span class="roster-meta">
+              <span class="roster-status ${statusCls}" title="${escapeHtml(statusTitle)}">${statusIcon}</span>
+              <span class="roster-tier">T${st.sizeTier}</span>
+              <span class="roster-hunger ${hungerCls}">${hungerText}</span>
+            </span>
           </li>
         `;
       })

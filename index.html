@@ -12,6 +12,10 @@
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">🪼</span>
         <span class="brand-title">ASCII Fish Tank</span>
+        <span class="brand-quiet">
+          <span id="tank-days" class="tank-days" title="Simulated days passed">Day 0</span>
+          <button type="button" id="btn-reset-tank" class="btn btn-xs tank-reset-btn" title="Clear all fish, food, bubbles, and reset days">Reset</button>
+        </span>
       </div>
 
       <div class="top-controls">
@@ -36,8 +40,6 @@
         <button type="button" id="btn-exit-fullscreen" class="btn exit-fullscreen-btn" title="Exit Fullscreen (Esc / F)">Exit Fullscreen</button>
         <div id="fullscreen-popup" class="inspector-card fullscreen-popup" aria-live="polite"></div>
         <div id="fullscreen-feed-bar" class="fullscreen-feed-bar" role="group" aria-label="Feed creatures"></div>
-        <div id="tank-days" class="tank-corner-pill tank-days" title="Simulated days passed">Day 0</div>
-        <button type="button" id="btn-reset-tank" class="btn tank-corner-pill tank-reset-btn" title="Clear all fish, food, bubbles, and reset days">Reset</button>
       </div>
 
       <aside id="side-panel" class="side-panel" aria-label="Tank Roster and Inspector">
