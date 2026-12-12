@@ -1,4 +1,11 @@
-import { CONFIG, CREATURE_NAMES, TRAITS } from './config.js';
+import {
+  CONFIG,
+  CREATURE_NAMES,
+  TRAITS,
+  getLayerParallax,
+  getVisualLayer,
+  pickRandomDepthLayer,
+} from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_TYPES } from './foods.js';
 
@@ -11,6 +18,20 @@ export function getStageDef(creature) {
 
 export function getSizeTier(creature) {
   return getStageDef(creature).sizeTier;
+}
+
+export function getVisualStageDef(creature, layer = 0) {
+  const sp = SPECIES[creature.speciesId];
+  const visStage = creature.stage - layer;
+  if (visStage >= 0) {
+    return sp.stages[Math.min(visStage, sp.stages.length - 1)];
+  }
+  if (sp.id === 'jellyfish') {
+    return visStage === -1
+      ? { halfW: 3, halfH: 2, customRenderer: 'jellyfish' }
+      : { halfW: 2, halfH: 1, customRenderer: 'jellyfish' };
+  }
+  return visStage === -1 ? (sp.micro || sp.stages[0]) : (sp.distant || sp.micro || sp.stages[0]);
 }
 
 function rollNextStageSec(speciesId, stage) {
@@ -62,6 +83,10 @@ export function createCreature(speciesId, tank, opts = {}) {
   const maxY = Math.min(tank.rows - 2.3, Math.floor(tank.rows * sp.depthRange[1]));
   const x = opts.x ?? (10 + Math.random() * Math.max(10, tank.cols - 20));
   const y = opts.y ?? (minY + Math.random() * Math.max(1.5, maxY - minY));
+  const depthEnabled = typeof tank?.isFeatureEnabled === 'function' ? tank.isFeatureEnabled('depthLayers') : false;
+  const z = Number.isFinite(opts.z)
+    ? Math.max(0, Math.min(2, opts.z))
+    : (depthEnabled ? pickRandomDepthLayer() : 0);
   const initialHunger = opts.hunger ?? stageDef.maxHunger * (0.62 + Math.random() * 0.22);
 
   return {
@@ -72,6 +97,7 @@ export function createCreature(speciesId, tank, opts = {}) {
     stage,
     x,
     y,
+    z,
     vx: 0,
     vy: 0,
     dir: opts.dir === -1 || opts.dir === 1 ? opts.dir : (Math.random() < 0.5 ? -1 : 1),
@@ -87,6 +113,7 @@ export function createCreature(speciesId, tank, opts = {}) {
     decisionTimer: Math.floor(Math.random() * 24),
     targetX: x,
     targetY: y,
+    targetZ: z,
     phase: Math.random() * Math.PI * 2,
     state: 'cruising',
     wasHunting: false,
@@ -107,13 +134,18 @@ function getEffectiveTrait(c, tank) {
 }
 
 function getBoundsForCreature(c, tank) {
-  const st = getStageDef(c);
-  const padX = Math.max(4, st.halfW + 1);
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
+  const layer = getVisualLayer(c, depthEnabled);
+  const st = getVisualStageDef(c, layer);
+  const padX = Math.max(3, st.halfW + 1);
   const spriteRows = st.right ? st.right.length : (st.framesRight ? st.framesRight[0].length : 1);
   const bottomOffset = Math.floor((spriteRows - 1) / 2);
-  const minY = c.speciesId === 'jellyfish' ? Math.max(4.5, st.halfH) : Math.max(2.5, bottomOffset + 1.2);
+  const visStage = c.stage - layer;
+  const minY = c.speciesId === 'jellyfish'
+    ? Math.max(visStage < 0 ? 2.5 : 4.5, st.halfH)
+    : Math.max(2.5, bottomOffset + 1.2);
   const maxY = c.speciesId === 'jellyfish'
-    ? Math.max(minY + 1, tank.rows - (c.stage === 0 ? 4.5 : 5.5))
+    ? Math.max(minY + 1, tank.rows - (visStage < 0 ? 3.2 : (visStage === 0 ? 4.5 : 5.5)))
     : Math.max(minY + 1, tank.rows - 2 - bottomOffset);
   return {
     minX: padX,
@@ -141,9 +173,9 @@ function pulseJellyfish(c, gx, gy, power, tank) {
   c.vx += (dx / dist) * power;
   c.vy += (dy / dist) * power * 0.72;
   c.pulseTimer = 14;
-  tank.spawnBubble(c.x - 4 + Math.random() * 8, c.y + 2);
+  tank.spawnBubble(c.x - 4 + Math.random() * 8, c.y + 2, c.z);
   if (Math.random() < 0.7) {
-    tank.spawnBubble(c.x - 3 + Math.random() * 6, c.y + 3);
+    tank.spawnBubble(c.x - 3 + Math.random() * 6, c.y + 3, c.z);
   }
 }
 
@@ -161,7 +193,7 @@ export function updateCreatureBiology(c, dt, tank) {
       c.deadAgeSec += dt;
       if (c.deadAgeSec >= CONFIG.DEAD_DECAY_SEC) {
         for (let b = 0; b < 4; b++) {
-          tank.spawnBubble(c.x + (Math.random() - 0.5) * 4, c.y + (Math.random() - 0.5) * 2);
+          tank.spawnBubble(c.x + (Math.random() - 0.5) * 4, c.y + (Math.random() - 0.5) * 2, c.z);
         }
         // Natural nutrient cycle: occasionally fertilizes a small algae patch on the floor
         if (tank.isFeatureEnabled('algaeReproduction') && Math.random() < 0.45) {
@@ -169,7 +201,7 @@ export function updateCreatureBiology(c, dt, tank) {
           const maxFoods = tank.maxFoods ?? CONFIG.MAX_FOODS;
           const algaeCount = tank.foods.filter((f) => f.type === 'algae').length;
           if (algaeCount < maxAlgae && tank.foods.length < maxFoods) {
-            tank.dropFood('algae', c.x, tank.rows - 2.1, { settled: true });
+            tank.dropFood('algae', c.x, tank.rows - 2.1, { settled: true, z: c.z });
           }
         }
         tank.removeCreatureById(c.id);
@@ -231,9 +263,10 @@ export function updateCreatureBiology(c, dt, tank) {
         tank.spawnBubble(
           c.x + (Math.random() - 0.5) * 6,
           c.y + (Math.random() - 0.5) * 3,
+          c.z,
         );
       }
-      tank.spawnEffect(c.x, c.y - 2, '★', 'g', 24);
+      tank.spawnEffect(c.x, c.y - 2, '★', 'g', 24, c.z);
     }
   }
 }
@@ -322,6 +355,7 @@ export function updateNaturalBreeding(tank, dt, coarseMode = false) {
 
         const mx = (a.x + b.x) * 0.5;
         const my = (a.y + b.y) * 0.5;
+        const mz = tank.isFeatureEnabled('depthLayers') ? Math.round(((a.z ?? 0) + (b.z ?? 0)) * 0.5) : 0;
         let spawned = 0;
 
         for (let n = 0; n < spawnCount; n++) {
@@ -331,6 +365,7 @@ export function updateNaturalBreeding(tank, dt, coarseMode = false) {
             stage: 0,
             x: sx,
             y: sy,
+            z: mz,
             isBreedingBirth: true,
           });
           if (fry) spawned++;
@@ -342,7 +377,7 @@ export function updateNaturalBreeding(tank, dt, coarseMode = false) {
           speciesCounts.set(a.speciesId, (speciesCounts.get(a.speciesId) || 0) + spawned);
           setCreatureEmote(a, '♥', 32);
           setCreatureEmote(b, '♥', 32);
-          tank.spawnEffect(mx, my - 1.5, '♥', 'cr', 26);
+          tank.spawnEffect(mx, my - 1.5, '♥', 'cr', 26, mz);
           break;
         }
       }
@@ -363,13 +398,15 @@ export function selectMajorityPrey(hunter, tank) {
   let bestPop = -1;
   let bestDist = Infinity;
 
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
   for (let i = 0; i < tank.creatures.length; i++) {
     const other = tank.creatures[i];
     if (!other.alive || other.id === hunter.id) continue;
     if (getSizeTier(other) >= hunterTier) continue;
 
     const pop = speciesPop.get(other.speciesId) || 1;
-    const dist = Math.hypot(other.x - hunter.x, other.y - hunter.y);
+    const dz = depthEnabled ? ((other.z ?? 0) - (hunter.z ?? 0)) * 4 : 0;
+    const dist = Math.hypot(other.x - hunter.x, other.y - hunter.y, dz);
 
     if (pop > bestPop || (pop === bestPop && dist < bestDist)) {
       bestPop = pop;
@@ -381,9 +418,70 @@ export function selectMajorityPrey(hunter, tank) {
   return bestPrey;
 }
 
+function computeOverlapAvoidance(c, tank, excludeIds) {
+  if (!tank.isFeatureEnabled('avoidOverlap')) {
+    return { pushX: 0, pushY: 0 };
+  }
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
+  const myLayer = getVisualLayer(c, depthEnabled);
+  const myVis = getVisualStageDef(c, myLayer);
+  let pushX = 0;
+  let pushY = 0;
+
+  for (let i = 0; i < tank.creatures.length; i++) {
+    const other = tank.creatures[i];
+    if (!other.alive || other.id === c.id) continue;
+    if (excludeIds && excludeIds.has(other.id)) continue;
+    if (depthEnabled && Math.abs((c.z ?? 0) - (other.z ?? 0)) >= 0.65) continue;
+
+    const oLayer = getVisualLayer(other, depthEnabled);
+    const oVis = getVisualStageDef(other, oLayer);
+    const rx = Math.max(2.5, myVis.halfW + oVis.halfW + 1.5);
+    const ry = Math.max(1.8, myVis.halfH + oVis.halfH + 0.9);
+
+    let dx = c.x - other.x;
+    let dy = c.y - other.y;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+      const ang = c.phase || (c.id > other.id ? 0.4 : 3.5);
+      dx = Math.cos(ang) * 0.1;
+      dy = Math.sin(ang) * 0.1;
+    }
+
+    const dNorm = Math.hypot(dx / rx, dy / ry);
+    if (dNorm < 1.15) {
+      const strength = (1.15 - dNorm) / 1.15;
+      const nx = dx / (dNorm * rx || 1);
+      const ny = dy / (dNorm * ry || 1);
+      pushX += nx * strength;
+      pushY += ny * strength;
+
+      // Synergy with 3D depth layers: gently sidestep into an adjacent layer if overlapping closely while cruising
+      if (
+        depthEnabled &&
+        dNorm < 0.72 &&
+        c.state === 'cruising' &&
+        Math.abs((c.targetZ ?? c.z) - c.z) < 0.15 &&
+        c.id > other.id
+      ) {
+        c.targetZ = myLayer === 0 ? 1 : myLayer === 2 ? 1 : (c.phase > Math.PI ? 0 : 2);
+      }
+    }
+  }
+
+  const mag = Math.hypot(pushX, pushY);
+  if (mag > 1.8) {
+    pushX = (pushX / mag) * 1.8;
+    pushY = (pushY / mag) * 1.8;
+  }
+  return { pushX, pushY };
+}
+
 export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   const sp = SPECIES[c.speciesId];
   const st = getStageDef(c);
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
+  if (!Number.isFinite(c.z)) c.z = 0;
+  if (!Number.isFinite(c.targetZ)) c.targetZ = c.z;
   const bounds = getBoundsForCreature(c, tank);
 
   if (c.emoteTimer > 0) {
@@ -394,6 +492,11 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   // Dead floating -> gentle sinking behavior (for bottom scavengers when autoCleanDead is on)
   if (!c.alive) {
     c.state = 'dead';
+    if (!depthEnabled && c.z !== 0) {
+      c.targetZ = 0;
+      c.z += (0 - c.z) * 0.25;
+      if (Math.abs(c.z) < 0.02) c.z = 0;
+    }
     c.vx *= 0.92;
     c.vy *= 0.92;
     const hasScavengers =
@@ -425,7 +528,8 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     if (!other.alive || other.id === c.id) continue;
     if (other.state !== 'hunting') continue;
     if (getSizeTier(other) <= myTier) continue;
-    const d = Math.hypot(other.x - c.x, other.y - c.y);
+    const dz = depthEnabled ? ((other.z ?? 0) - c.z) * 4 : 0;
+    const d = Math.hypot(other.x - c.x, other.y - c.y, dz);
     if (d < threatDist) {
       threatDist = d;
       threat = other;
@@ -443,7 +547,8 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     preferredFoodExists = true;
     if (hungerRatio <= forageMaxRatio) {
       const aimY = c.speciesId === 'jellyfish' ? c.y + 3.5 : c.y;
-      const d = Math.hypot(f.x - c.x, f.y - aimY);
+      const dz = depthEnabled ? ((f.z ?? 0) - c.z) * 5 : 0;
+      const d = Math.hypot(f.x - c.x, f.y - aimY, dz);
       if (d < nearestFoodDist) {
         nearestFoodDist = d;
         targetFoodIndex = i;
@@ -465,7 +570,8 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
       if (dead.alive || dead.id === c.id) continue;
       if (dead.deadAgeSec < CONFIG.DEAD_FLOAT_SEC) continue;
       if (dead.y < tank.rows * 0.65) continue;
-      const d = Math.hypot(dead.x - c.x, dead.y - c.y);
+      const dz = depthEnabled ? ((dead.z ?? 0) - c.z) * 5 : 0;
+      const d = Math.hypot(dead.x - c.x, dead.y - c.y, dz);
       if (d < bestCarcassDist) {
         bestCarcassDist = d;
         targetCarcass = dead;
@@ -572,7 +678,8 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
       for (let i = 0; i < tank.bubbles.length; i++) {
         const b = tank.bubbles[i];
         if (b.y < 3.5 || b.y > tank.rows - 4) continue;
-        const d = Math.hypot(b.x - c.x, b.y - c.y);
+        const dz = depthEnabled ? ((b.z ?? 0) - c.z) * 4 : 0;
+        const d = Math.hypot(b.x - c.x, b.y - c.y, dz);
         if (d < bestDist) {
           bestDist = d;
           playBubbleIndex = i;
@@ -580,10 +687,11 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
       }
       if (playBubbleIndex >= 0) {
         const b = tank.bubbles[playBubbleIndex];
-        if (Math.hypot(b.x - c.x, b.y - c.y) < 2.2) {
+        const sameDepth = !depthEnabled || Math.abs(c.z - (b.z ?? 0)) < 0.75;
+        if (sameDepth && Math.hypot(b.x - c.x, b.y - c.y) < 2.2) {
           tank.bubbles.splice(playBubbleIndex, 1);
-          tank.spawnEffect(b.x - 1, b.y, '.', 'g', 10);
-          tank.spawnEffect(b.x + 1, b.y - 0.5, '.', 'g', 10);
+          tank.spawnEffect(b.x - 1, b.y, '.', 'g', 10, b.z ?? 0);
+          tank.spawnEffect(b.x + 1, b.y - 0.5, '.', 'g', 10, b.z ?? 0);
           if (Math.random() < 0.45) setCreatureEmote(c, '♪', 18);
           tank.onBubblePop();
           playBubbleIndex = -1;
@@ -638,14 +746,57 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     }
   }
 
+  // 3D Depth plane steering & smooth z transition
+  if (!depthEnabled) {
+    c.targetZ = 0;
+    if (c.z !== 0) {
+      c.z += (0 - c.z) * 0.25;
+      if (Math.abs(c.z) < 0.02) c.z = 0;
+    }
+  } else {
+    let activeZPursuit = false;
+    if (threat) {
+      if (Math.abs(c.z - (threat.z ?? 0)) < 0.8) {
+        c.targetZ = (threat.z ?? 0) < 1 ? 2 : 0;
+      }
+      activeZPursuit = true;
+    } else if (targetFoodIndex >= 0 && tank.foods[targetFoodIndex]) {
+      c.targetZ = tank.foods[targetFoodIndex].z ?? 0;
+      activeZPursuit = true;
+    } else if (targetCarcass) {
+      c.targetZ = targetCarcass.z ?? 0;
+      activeZPursuit = true;
+    } else if (targetPrey) {
+      c.targetZ = targetPrey.z ?? 0;
+      activeZPursuit = true;
+    } else if (playTarget) {
+      c.targetZ = playTarget.z ?? 0;
+    } else if (playBubbleIndex >= 0 && tank.bubbles[playBubbleIndex]) {
+      c.targetZ = tank.bubbles[playBubbleIndex].z ?? 0;
+    } else if (curiousTarget) {
+      c.targetZ = curiousTarget.z ?? 0;
+    } else if (courtshipTarget) {
+      c.targetZ = Math.round((c.z + (courtshipTarget.z ?? 0)) * 0.5);
+    }
+
+    const zStep = (activeZPursuit ? 0.14 : 0.045) * Math.min(1.8, motionScale);
+    const dz = c.targetZ - c.z;
+    if (Math.abs(dz) > 0.005) {
+      c.z += Math.sign(dz) * Math.min(Math.abs(dz), zStep);
+    }
+    c.z = Math.max(0, Math.min(2, c.z));
+  }
+
   // Eat food collision check
   if (targetFoodIndex >= 0 && tank.foods[targetFoodIndex]) {
     const tf = tank.foods[targetFoodIndex];
+    const samePlane = !depthEnabled || Math.abs(c.z - (tf.z ?? 0)) < 0.75;
     const caught =
-      c.speciesId === 'jellyfish'
+      samePlane &&
+      (c.speciesId === 'jellyfish'
         ? (Math.abs(tf.x - c.x) < st.halfW * 0.85 && tf.y >= c.y + 0.4 && tf.y <= c.y + st.halfH + 2.5) ||
           Math.hypot((tf.x - c.x) * 0.72, tf.y - (c.y - 0.4)) < Math.max(3.5, st.halfW * 0.5)
-        : Math.hypot((tf.x - c.x) * 0.75, tf.y - c.y) < Math.max(2.6, st.halfW * 0.72);
+        : Math.hypot((tf.x - c.x) * 0.75, tf.y - c.y) < Math.max(2.6, st.halfW * 0.72));
 
     if (caught) {
       const wasHungry = hungerRatio < 0.35;
@@ -654,8 +805,8 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
       c.hunger = Math.min(st.maxHunger, c.hunger + (foodDef ? foodDef.nutrition : 2));
       c.eatenCount += 1;
       c.wasHunting = false;
-      tank.spawnBubble(eaten.x, eaten.y);
-      tank.spawnBubble(eaten.x + 0.8, eaten.y - 0.6);
+      tank.spawnBubble(eaten.x, eaten.y, c.z);
+      tank.spawnBubble(eaten.x + 0.8, eaten.y - 0.6, c.z);
       if (wasHungry) setCreatureEmote(c, '♥', 22);
       targetFoodIndex = -1;
     }
@@ -663,12 +814,13 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
 
   // Scavenger carcass cleanup check
   if (targetCarcass && !targetCarcass.alive && tank.creatures.includes(targetCarcass)) {
+    const samePlane = !depthEnabled || Math.abs(c.z - (targetCarcass.z ?? 0)) < 0.75;
     const cleanDist = Math.max(3.0, st.halfW * 0.85);
-    if (Math.hypot((targetCarcass.x - c.x) * 0.75, targetCarcass.y - c.y) < cleanDist) {
+    if (samePlane && Math.hypot((targetCarcass.x - c.x) * 0.75, targetCarcass.y - c.y) < cleanDist) {
       c.hunger = Math.min(st.maxHunger, c.hunger + 3.5);
       c.eatenCount += 1;
       for (let b = 0; b < 4; b++) {
-        tank.spawnBubble(targetCarcass.x + (Math.random() - 0.5) * 3, targetCarcass.y);
+        tank.spawnBubble(targetCarcass.x + (Math.random() - 0.5) * 3, targetCarcass.y, c.z);
       }
       tank.removeCreatureById(targetCarcass.id);
       targetCarcass = null;
@@ -677,12 +829,14 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
 
   // Catch prey collision check (desperation predation)
   if (c.state === 'hunting' && targetPrey && targetPrey.alive) {
+    const samePlane = !depthEnabled || Math.abs(c.z - (targetPrey.z ?? 0)) < 0.75;
     const catchDist = Math.max(3.2, st.halfW * 0.75);
     const caught =
-      c.speciesId === 'jellyfish'
+      samePlane &&
+      (c.speciesId === 'jellyfish'
         ? (Math.abs(targetPrey.x - c.x) < st.halfW * 0.85 && targetPrey.y >= c.y && targetPrey.y <= c.y + st.halfH + 2.2) ||
           Math.hypot((targetPrey.x - c.x) * 0.75, targetPrey.y - c.y) < catchDist
-        : Math.hypot((targetPrey.x - c.x) * 0.72, targetPrey.y - c.y) < catchDist;
+        : Math.hypot((targetPrey.x - c.x) * 0.72, targetPrey.y - c.y) < catchDist);
 
     if (caught) {
       const preyTier = getSizeTier(targetPrey);
@@ -696,6 +850,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
         tank.spawnBubble(
           targetPrey.x + (Math.random() - 0.5) * 4,
           targetPrey.y + (Math.random() - 0.5) * 2,
+          c.z,
         );
       }
       tank.removeCreatureById(targetPrey.id);
@@ -703,17 +858,28 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
     }
   }
 
+  // Same-layer soft overlap avoidance (exclude active hunt/play/courtship targets)
+  let excludeOverlap = null;
+  if (targetPrey || playTarget || courtshipTarget) {
+    excludeOverlap = new Set();
+    if (targetPrey) excludeOverlap.add(targetPrey.id);
+    if (playTarget) excludeOverlap.add(playTarget.id);
+    if (courtshipTarget) excludeOverlap.add(courtshipTarget.id);
+  }
+  const overlap = computeOverlapAvoidance(c, tank, excludeOverlap);
+  const parallax = getLayerParallax(getVisualLayer(c, depthEnabled));
+
   // Movement physics by swimming style
   if (sp.swimmingStyle === 'jellyfish') {
-    updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, courtshipTarget, motionScale, tickCount, tank);
+    updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, courtshipTarget, overlap, parallax, motionScale, tickCount, tank);
   } else if (sp.swimmingStyle === 'crab') {
-    updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, courtshipTarget, isResting, motionScale, tickCount, tank);
+    updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, courtshipTarget, isResting, overlap, parallax, motionScale, tickCount, tank);
   } else {
     updateFishMotion(
       c,
       sp,
       bounds,
-      { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, courtshipTarget, isResting, trait },
+      { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, courtshipTarget, isResting, trait, overlap, parallax },
       motionScale,
       tickCount,
       tank,
@@ -724,7 +890,7 @@ export function updateCreatureMotionAndAI(c, motionScale, tickCount, tank) {
   c.y = Math.max(bounds.minY, Math.min(bounds.maxY, c.y));
 }
 
-function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, courtshipTarget, motionScale, tickCount, tank) {
+function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threat, courtshipTarget, overlap, parallax, motionScale, tickCount, tank) {
   const st = getStageDef(c);
   const hungerRatio = c.hunger / st.maxHunger;
   if (c.pulseTimer > 0) c.pulseTimer = Math.max(0, c.pulseTimer - motionScale);
@@ -752,20 +918,26 @@ function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threa
       if (Math.hypot(c.targetX - c.x, c.targetY - c.y) < 8 || Math.random() < 0.35) {
         c.targetX = bounds.minX + 4 + Math.random() * Math.max(8, bounds.maxX - bounds.minX - 8);
         c.targetY = bounds.minY + 2 + Math.random() * Math.max(4, bounds.maxY - bounds.minY - 5);
+        if (tank.isFeatureEnabled('depthLayers') && Math.random() < 0.32) {
+          c.targetZ = Math.max(0, Math.min(2, Math.round(c.z) + (Math.random() < 0.5 ? -1 : 1)));
+        }
       }
       pulseJellyfish(c, c.targetX, c.targetY, 0.58, tank);
       c.decisionTimer = 36 + Math.floor(Math.random() * 18);
     }
   }
 
+  c.vx += overlap.pushX * 0.04;
+  c.vy += overlap.pushY * 0.03;
   c.vx *= 0.945;
   c.vy *= 0.935;
   if (targetFoodIndex < 0 && !targetPrey && c.pulseTimer <= 0) {
     c.vy += 0.008;
   }
 
-  c.x += (c.vx + Math.sin(tickCount * 0.04 + c.phase) * 0.03) * Math.min(1.6, motionScale);
-  c.y += (c.vy + Math.sin(tickCount * 0.06 + c.phase) * 0.025) * Math.min(1.6, motionScale);
+  const move = Math.min(1.6, motionScale) * parallax;
+  c.x += (c.vx + Math.sin(tickCount * 0.04 + c.phase) * 0.03) * move;
+  c.y += (c.vy + Math.sin(tickCount * 0.06 + c.phase) * 0.025) * move;
 
   if (targetFoodIndex < 0 && !targetPrey) {
     if (c.x < bounds.minX + 3) c.vx += 0.035;
@@ -775,13 +947,15 @@ function updateJellyfishMotion(c, sp, bounds, targetFoodIndex, targetPrey, threa
   }
 }
 
-function updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, courtshipTarget, isResting, motionScale, tickCount, tank) {
+function updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat, courtshipTarget, isResting, overlap, parallax, motionScale, tickCount, tank) {
   const floorY = bounds.maxY;
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
+  const myLayer = getVisualLayer(c, depthEnabled);
 
-  // Climb slightly when walking across a floor rock
+  // Climb slightly when walking across a floor rock on the same layer
   let targetFloorY = floorY;
   for (const d of tank.decor) {
-    if (d.kind === 'rock' && Math.abs(c.x - (d.x + 3.5)) < 4) {
+    if (d.kind === 'rock' && getVisualLayer(d, depthEnabled) === myLayer && Math.abs(c.x - (d.x + 3.5)) < 4) {
       targetFloorY = floorY - 1.5;
       break;
     }
@@ -810,13 +984,17 @@ function updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat,
     c.decisionTimer -= 1;
     if (c.decisionTimer <= 0 || Math.abs(c.targetX - c.x) < 3) {
       c.targetX = bounds.minX + 3 + Math.random() * Math.max(6, bounds.maxX - bounds.minX - 6);
+      if (depthEnabled && Math.random() < 0.35) {
+        c.targetZ = Math.max(0, Math.min(2, Math.round(c.z) + (Math.random() < 0.5 ? -1 : 1)));
+      }
       c.decisionTimer = 55 + Math.floor(Math.random() * 75);
     }
     desiredVx = Math.sign(c.targetX - c.x || 1) * sp.baseSpeed;
   }
 
+  desiredVx += overlap.pushX * sp.baseSpeed * 1.1;
   c.vx += (desiredVx - c.vx) * 0.14;
-  c.x += c.vx * Math.min(1.7, motionScale);
+  c.x += c.vx * Math.min(1.7, motionScale) * parallax;
   c.y += (targetFloorY - c.y) * 0.14 + Math.sin(tickCount * 0.25 + c.phase) * 0.02;
 
   if (c.x <= bounds.minX) {
@@ -830,7 +1008,8 @@ function updateCrabMotion(c, sp, bounds, targetFoodIndex, targetCarcass, threat,
 }
 
 function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
-  const { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, courtshipTarget, isResting, trait } = ctx;
+  const { targetFoodIndex, targetCarcass, targetPrey, threat, playTarget, playBubbleIndex, curiousTarget, courtshipTarget, isResting, trait, overlap, parallax } = ctx;
+  const depthEnabled = tank.isFeatureEnabled('depthLayers');
   const minDepth = Math.max(bounds.minY, tank.rows * sp.depthRange[0]);
   const maxDepth = Math.min(bounds.maxY, tank.rows * sp.depthRange[1]);
   const speedBias = trait === 'Chill' ? 0.84 : trait === 'Playful' ? 1.08 : 1.0;
@@ -848,7 +1027,7 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
     desiredVy = (dy / dist) * maxSpeed * 0.65;
     if (c.x < bounds.minX + 5 && desiredVx < 0) desiredVx = maxSpeed * 0.8;
     if (c.x > bounds.maxX - 5 && desiredVx > 0) desiredVx = -maxSpeed * 0.8;
-    if (Math.random() < 0.14) tank.spawnBubble(c.x, c.y);
+    if (Math.random() < 0.14) tank.spawnBubble(c.x, c.y, c.z);
   } else if (targetFoodIndex >= 0 && tank.foods[targetFoodIndex]) {
     const tf = tank.foods[targetFoodIndex];
     const dx = tf.x - c.x;
@@ -917,6 +1096,7 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
         const weed = tank.seaweeds[Math.floor(Math.random() * tank.seaweeds.length)];
         c.targetX = Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, weed.x + (Math.random() < 0.5 ? -2 : 2)));
         c.targetY = Math.max(minDepth, tank.rows - 2.5 - Math.random() * Math.max(2, weed.height));
+        if (depthEnabled) c.targetZ = weed.z ?? 0;
         c.decisionTimer = 70 + Math.floor(Math.random() * 80);
       } else if (sp.swimmingStyle === 'manta') {
         // Manta rays make long serene cross-tank glides
@@ -925,10 +1105,16 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
           ? bounds.maxX - 4 - Math.random() * 12
           : bounds.minX + 4 + Math.random() * 12;
         c.targetY = minDepth + Math.random() * Math.max(2, maxDepth - minDepth);
+        if (depthEnabled && Math.random() < 0.45) {
+          c.targetZ = Math.max(0, Math.min(2, Math.round(c.z) + (Math.random() < 0.5 ? -1 : 1)));
+        }
         c.decisionTimer = 95 + Math.floor(Math.random() * 80);
       } else {
         c.targetX = bounds.minX + 3 + Math.random() * Math.max(6, bounds.maxX - bounds.minX - 6);
         c.targetY = minDepth + Math.random() * Math.max(2, maxDepth - minDepth);
+        if (depthEnabled && Math.random() < 0.34) {
+          c.targetZ = Math.max(0, Math.min(2, Math.round(c.z) + (Math.random() < 0.5 ? -1 : 1)));
+        }
         c.decisionTimer = 45 + Math.floor(Math.random() * 65);
       }
     }
@@ -943,6 +1129,7 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
     if (sp.swimmingStyle === 'school') {
       let avgX = 0;
       let avgY = 0;
+      let avgZ = 0;
       let sepX = 0;
       let sepY = 0;
       let neighbors = 0;
@@ -955,8 +1142,9 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
         if (od > 0 && od < 16) {
           avgX += o.x;
           avgY += o.y;
+          avgZ += o.z ?? 0;
           neighbors++;
-          if (od < 4.5) {
+          if (od < 4.5 && (!depthEnabled || Math.abs((o.z ?? 0) - c.z) < 0.65)) {
             sepX -= ox / od;
             sepY -= oy / od;
           }
@@ -967,17 +1155,21 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
         const cohY = avgY / neighbors - c.y;
         desiredVx += cohX * 0.015 + sepX * 0.09;
         desiredVy += cohY * 0.01 + sepY * 0.06;
+        if (depthEnabled && Math.random() < 0.04) {
+          c.targetZ = Math.round(avgZ / neighbors);
+        }
       }
     }
   }
 
-  // Respectful space: smaller fish smoothly part ways around calm giants (tier >= 3)
+  // Respectful space: smaller fish smoothly part ways around calm giants (tier >= 3) on the same depth plane
   if (!threat && !isResting && tank.isFeatureEnabled('predatorRespect')) {
     const myTier = getSizeTier(c);
     const berth = trait === 'Shy' ? 14 : 10.5;
     for (let i = 0; i < tank.creatures.length; i++) {
       const giant = tank.creatures[i];
       if (!giant.alive || giant.id === c.id) continue;
+      if (depthEnabled && Math.abs((giant.z ?? 0) - c.z) >= 0.75) continue;
       const gTier = getSizeTier(giant);
       if (gTier < 3 || gTier <= myTier) continue;
       const gx = c.x - giant.x;
@@ -989,6 +1181,14 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
         desiredVy += (gy / gd) * push * 0.7;
       }
     }
+  }
+
+  // Same-layer soft overlap separation
+  if (!isResting && (overlap.pushX !== 0 || overlap.pushY !== 0)) {
+    desiredVx += overlap.pushX * sp.baseSpeed * 1.15;
+    desiredVy += overlap.pushY * sp.baseSpeed * 0.85;
+    c.vx += overlap.pushX * 0.045;
+    c.vy += overlap.pushY * 0.035;
   }
 
   // Cursor interaction: curious/playful fish gently follow, shy fish dodge
@@ -1021,7 +1221,7 @@ function updateFishMotion(c, sp, bounds, ctx, motionScale, tickCount, tank) {
     c.vy = (c.vy / speedNow) * maxSpeed;
   }
 
-  const moveStep = Math.min(1.85, motionScale);
+  const moveStep = Math.min(1.85, motionScale) * parallax;
   const bobAmp = sp.swimmingStyle === 'seahorse' ? 0.075 : sp.swimmingStyle === 'manta' ? 0.045 : 0.035;
   c.x += c.vx * moveStep;
   c.y += (c.vy + Math.sin(tickCount * 0.09 + c.phase) * bobAmp) * moveStep;

@@ -1,4 +1,11 @@
-import { CONFIG, DEFAULT_FEATURES, getVisualPaceScale } from './config.js';
+import {
+  CONFIG,
+  DEFAULT_FEATURES,
+  getLayerParallax,
+  getVisualLayer,
+  getVisualPaceScale,
+  pickRandomDepthLayer,
+} from './config.js';
 import { SPECIES } from './species.js';
 import {
   FOOD_TYPES,
@@ -103,11 +110,11 @@ export class Tank {
   initStarterEcosystem() {
     this.clearTank();
 
-    this.addCreature('jellyfish', { stage: 1, name: 'Aurelia', x: this.cols * 0.5, y: this.rows * 0.42, silent: true });
-    this.addCreature('guppy', { stage: 0, name: 'Pip', x: this.cols * 0.28, y: this.rows * 0.35, silent: true });
-    this.addCreature('guppy', { stage: 0, name: 'Lumi', x: this.cols * 0.33, y: this.rows * 0.40, silent: true });
-    this.addCreature('goldfish', { stage: 0, name: 'Sunny', x: this.cols * 0.72, y: this.rows * 0.46, silent: true });
-    this.addCreature('catfish', { stage: 0, name: 'Whiskers', x: this.cols * 0.45, y: this.rows - 3.5, silent: true });
+    this.addCreature('jellyfish', { stage: 1, name: 'Aurelia', x: this.cols * 0.5, y: this.rows * 0.42, z: 0, silent: true });
+    this.addCreature('guppy', { stage: 0, name: 'Pip', x: this.cols * 0.28, y: this.rows * 0.35, z: 1, silent: true });
+    this.addCreature('guppy', { stage: 0, name: 'Lumi', x: this.cols * 0.33, y: this.rows * 0.40, z: 1, silent: true });
+    this.addCreature('goldfish', { stage: 0, name: 'Sunny', x: this.cols * 0.72, y: this.rows * 0.46, z: 0, silent: true });
+    this.addCreature('catfish', { stage: 0, name: 'Whiskers', x: this.cols * 0.45, y: this.rows - 3.5, z: 2, silent: true });
   }
 
   rebuildScenery() {
@@ -152,7 +159,7 @@ export class Tank {
     const creature = createCreature(speciesId, this, opts);
     this.creatures.push(creature);
     for (let i = 0; i < 3; i++) {
-      this.spawnBubble(creature.x + (Math.random() - 0.5) * 3, creature.y);
+      this.spawnBubble(creature.x + (Math.random() - 0.5) * 3, creature.y, creature.z);
     }
     if (!opts.silent) {
       this.recentNewcomerId = creature.id;
@@ -206,12 +213,16 @@ export class Tank {
     }
     const finalX = opts.entering ? x : Math.max(3, Math.min(this.cols - 4, x));
     const finalY = Math.max(2, Math.min(this.rows - 2.3, y));
-    const f = createFood(typeId, finalX, finalY, this.cols, opts);
+    const depthEnabled = this.isFeatureEnabled('depthLayers');
+    const finalZ = Number.isFinite(opts.z)
+      ? Math.max(0, Math.min(2, opts.z))
+      : (depthEnabled ? pickRandomDepthLayer() : 0);
+    const f = createFood(typeId, finalX, finalY, this.cols, { ...opts, z: finalZ });
     this.foods.push(f);
     if (!opts.entering) {
-      this.spawnBubble(finalX, finalY);
+      this.spawnBubble(finalX, finalY, finalZ);
     } else {
-      this.spawnBubble(Math.max(1, Math.min(this.cols - 2, finalX)), finalY);
+      this.spawnBubble(Math.max(1, Math.min(this.cols - 2, finalX)), finalY, finalZ);
     }
     return f;
   }
@@ -252,7 +263,8 @@ export class Tank {
         const offset = (i - (count - 1) / 2) * 4;
         const fx = clampX(baseX + offset + (Math.random() - 0.5) * 4);
         const fy = clampY(3.0 + Math.random() * 2.0);
-        this.dropFood('algae', fx, fy);
+        const fz = target && this.isFeatureEnabled('depthLayers') ? Math.round(target.z ?? 0) : undefined;
+        this.dropFood('algae', fx, fy, Number.isFinite(fz) ? { z: fz } : {});
       }
       return;
     }
@@ -323,16 +335,20 @@ export class Tank {
     return Date.now() < this.cursorActiveUntil;
   }
 
-  spawnBubble(x, y) {
+  spawnBubble(x, y, z = null) {
     if (this.bubbles.length >= CONFIG.MAX_BUBBLES) return;
-    this.bubbles.push({ x, y });
+    const depthEnabled = this.isFeatureEnabled('depthLayers');
+    const bz = Number.isFinite(z)
+      ? Math.max(0, Math.min(2, z))
+      : (depthEnabled ? pickRandomDepthLayer() : 0);
+    this.bubbles.push({ x, y, z: bz });
   }
 
-  spawnEffect(x, y, ch, cls, life = 14) {
+  spawnEffect(x, y, ch, cls, life = 14, z = 0) {
     if (this.effects.length >= CONFIG.MAX_EFFECTS) {
       this.effects.shift();
     }
-    this.effects.push({ x, y, ch, cls, life });
+    this.effects.push({ x, y, ch, cls, life, z: Number.isFinite(z) ? z : 0 });
   }
 
   onBubblePop() {
@@ -611,13 +627,18 @@ export class Tank {
   }
 
   stepBubblesAndEffects(stepScale) {
+    const depthEnabled = this.isFeatureEnabled('depthLayers');
+
     // Air-stone rock bubbler stream scaled by visual pace
     if (this.isFeatureEnabled('livingAtmosphere') && this.decor.length > 0) {
       this.bubblerAccum += stepScale;
       if (this.bubblerAccum >= 9) {
         this.bubblerAccum -= 9;
-        const rock = this.decor.find((d) => d.kind === 'rock') || this.decor[0];
-        this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3);
+        const rock =
+          this.decor.find((d) => d.kind === 'rock' && d.z === 0) ||
+          this.decor.find((d) => d.kind === 'rock') ||
+          this.decor[0];
+        this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3, 0);
         if (this.audio && this.isFeatureEnabled('ambientAudio') && Math.random() < 0.08) {
           this.audio.playBubble(0.85);
         }
@@ -631,8 +652,9 @@ export class Tank {
 
     const vt = this.visualTick;
     this.bubbles = this.bubbles.filter((b) => {
-      b.y -= 0.22 * stepScale;
-      b.x += Math.sin(vt * 0.18 + b.y) * 0.12 * stepScale;
+      const parallax = getLayerParallax(getVisualLayer(b, depthEnabled));
+      b.y -= 0.22 * stepScale * parallax;
+      b.x += Math.sin(vt * 0.18 + b.y) * 0.12 * stepScale * parallax;
       return b.y >= 1.2;
     });
 
@@ -670,7 +692,7 @@ export class Tank {
   }
 
   hitTestCreature(gx, gy) {
-    return hitTestCreatures(this.creatures, gx, gy);
+    return hitTestCreatures(this.creatures, gx, gy, this.isFeatureEnabled('depthLayers'));
   }
 
   toJSON() {
@@ -692,6 +714,7 @@ export class Tank {
         stage: c.stage,
         xNorm: +(c.x / Math.max(1, this.cols)).toFixed(4),
         yNorm: +(c.y / Math.max(1, this.rows)).toFixed(4),
+        z: +(c.z ?? 0).toFixed(2),
         dir: c.dir,
         hunger: +c.hunger.toFixed(4),
         ageSec: +c.ageSec.toFixed(1),
@@ -708,6 +731,7 @@ export class Tank {
         type: f.type,
         xNorm: +(f.x / Math.max(1, this.cols)).toFixed(4),
         yNorm: +(f.y / Math.max(1, this.rows)).toFixed(4),
+        z: +(f.z ?? 0).toFixed(2),
         dir: f.dir,
         ageSec: +f.ageSec.toFixed(1),
         settled: f.settled,
@@ -780,6 +804,7 @@ export class Tank {
         stage: raw.stage,
         x: resolveX(raw, 4, 5),
         y: resolveY(raw, 3, 2.3),
+        z: Number.isFinite(raw.z) ? Math.max(0, Math.min(2, raw.z)) : 0,
         dir: raw.dir === -1 ? -1 : raw.dir === 1 ? 1 : undefined,
         hunger: Number.isFinite(raw.hunger) ? raw.hunger : undefined,
         ageSec: Number.isFinite(raw.ageSec) ? Math.max(0, raw.ageSec) : 0,
@@ -813,6 +838,7 @@ export class Tank {
               : (Number.isFinite(raw.entryTargetY) ? raw.entryTargetY : fy);
 
             return createFood(raw.type, fx, fy, this.cols, {
+              z: Number.isFinite(raw.z) ? Math.max(0, Math.min(2, raw.z)) : 0,
               dir: raw.dir === -1 ? -1 : 1,
               ageSec: Number.isFinite(raw.ageSec) ? raw.ageSec : 0,
               settled: Boolean(raw.settled),

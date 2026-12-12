@@ -426,13 +426,13 @@ test('autoCleanDead decomposes deceased fish automatically and lets scavengers c
 
 test('predators prioritize majority prey species over closer lone species and keep normal body color', () => {
   const tank = new Tank(100, 32);
-  const shark = tank.addCreature('shark', { stage: 2, x: 50, y: 15, silent: true });
+  const shark = tank.addCreature('shark', { stage: 2, x: 50, y: 15, z: 0, silent: true });
   // Lone Goldfish right next to the shark (pop 1)
-  const loneGoldfish = tank.addCreature('goldfish', { stage: 0, x: 53, y: 15, silent: true });
+  const loneGoldfish = tank.addCreature('goldfish', { stage: 0, x: 53, y: 15, z: 0, silent: true });
   // Majority Neon Guppies farther away (pop 3)
-  const g1 = tank.addCreature('guppy', { stage: 0, x: 72, y: 15, silent: true });
-  tank.addCreature('guppy', { stage: 0, x: 80, y: 15, silent: true });
-  tank.addCreature('guppy', { stage: 0, x: 85, y: 15, silent: true });
+  const g1 = tank.addCreature('guppy', { stage: 0, x: 72, y: 15, z: 0, silent: true });
+  tank.addCreature('guppy', { stage: 0, x: 80, y: 15, z: 0, silent: true });
+  tank.addCreature('guppy', { stage: 0, x: 85, y: 15, z: 0, silent: true });
 
   const chosen = selectMajorityPrey(shark, tank);
   assert.equal(chosen.id, g1.id, 'Predator should target nearest member of majority species instead of closer lone species');
@@ -462,4 +462,89 @@ test('expanded name pools cover full 40-creature World Tank capacity without num
     }
     assert.equal(new Set(tank.creatures.map((c) => c.name)).size, CONFIG.WORLD_MAX_CREATURES);
   }
+});
+
+test('3D depthLayers scales and dims all species across Front/Mid/Back, prioritizes front hit-test, and flattens when disabled', () => {
+  const pre = { innerHTML: '' };
+  const renderer = new AsciiRenderer(pre);
+
+  for (const sp of Object.values(SPECIES)) {
+    for (let stage = 0; stage < sp.stages.length; stage++) {
+      for (const z of [0, 1, 2]) {
+        const tank = new Tank(96, 32);
+        tank.setFeature('depthLayers', true);
+        const c = tank.addCreature(sp.id, { stage, x: 48, y: 15, z, silent: true });
+        tank.selectedCreatureId = c.id;
+        renderer.render(tank, 12);
+        assert.equal(pre.innerHTML.split('\n').length, 32);
+        if (z === 1) assert.ok(pre.innerHTML.includes(' d1"'), `${sp.id} stage ${stage} at z=1 uses d1 class`);
+        if (z === 2) assert.ok(pre.innerHTML.includes(' d2"'), `${sp.id} stage ${stage} at z=2 uses d2 class`);
+
+        c.alive = false;
+        renderer.render(tank, 20);
+        assert.equal(pre.innerHTML.split('\n').length, 32);
+      }
+    }
+  }
+
+  // Front creature wins hit-test over overlapping back creature
+  const tHit = new Tank(96, 32);
+  tHit.setFeature('depthLayers', true);
+  const backFish = tHit.addCreature('shark', { stage: 2, x: 48, y: 15, z: 2, silent: true });
+  const frontFish = tHit.addCreature('goldfish', { stage: 1, x: 48, y: 15, z: 0, silent: true });
+  const hit = tHit.hitTestCreature(48, 15);
+  assert.equal(hit?.id, frontFish.id, 'Foreground creature should win clicks over background creature');
+  assert.notEqual(hit?.id, backFish.id);
+
+  // Disabling depthLayers flattens creatures to z=0 and removes d1/d2 classes
+  tHit.setFeature('depthLayers', false);
+  for (let k = 0; k < 25; k++) tHit.step(0.05);
+  assert.equal(backFish.z, 0, 'Back creature flattens to z=0 when depthLayers is disabled');
+  renderer.render(tHit, 10);
+  assert.ok(!pre.innerHTML.includes(' d1"') && !pre.innerHTML.includes(' d2"'), 'No depth classes rendered when disabled');
+
+  // Depth z persists across toJSON / loadFromJSON, and legacy saves without z default to 0
+  const tSave = new Tank(96, 32);
+  tSave.setFeature('depthLayers', true);
+  tSave.addCreature('goldfish', { stage: 1, x: 40, y: 15, z: 2, silent: true });
+  tSave.dropFood('algae', 50, 29.9, { settled: true, z: 1 });
+  const snap = tSave.toJSON();
+  assert.equal(snap.creatures[0].z, 2);
+  assert.equal(snap.foods[0].z, 1);
+
+  const tRestored = new Tank(96, 32);
+  tRestored.loadFromJSON(snap);
+  assert.equal(tRestored.creatures[0].z, 2);
+  assert.equal(tRestored.foods[0].z, 1);
+
+  delete snap.creatures[0].z;
+  delete snap.foods[0].z;
+  const tLegacy = new Tank(96, 32);
+  tLegacy.loadFromJSON(snap);
+  assert.equal(tLegacy.creatures[0].z, 0, 'Legacy creature save without z defaults to 0');
+  assert.equal(tLegacy.foods[0].z, 0, 'Legacy food save without z defaults to 0');
+});
+
+test('avoidOverlap separates co-planar creatures while allowing cross-layer passage', () => {
+  const setupPair = (depthOn, avoidOn, zA, zB) => {
+    const t = new Tank(96, 32);
+    t.setFeature('depthLayers', depthOn);
+    t.setFeature('avoidOverlap', avoidOn);
+    t.setFeature('playfulTag', false);
+    t.setFeature('naturalBreeding', false);
+    t.setFeature('personalities', false);
+    const a = t.addCreature('goldfish', { stage: 1, x: 20, y: 15, z: zA, silent: true });
+    const b = t.addCreature('goldfish', { stage: 1, x: 20.5, y: 15.2, z: zB, silent: true });
+    a.targetX = 85; a.targetY = 15; a.decisionTimer = 999; a.phase = 0;
+    b.targetX = 85; b.targetY = 15; b.decisionTimer = 999; b.phase = 0;
+    for (let k = 0; k < 35; k++) t.step(0.05);
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+
+  const distOn = setupPair(false, true, 0, 0);
+  const distOff = setupPair(false, false, 0, 0);
+  const distCrossLayer = setupPair(true, true, 0, 2);
+
+  assert.ok(distOn > distOff + 2.5, `Expected avoidOverlap ON (${distOn.toFixed(2)}) > OFF (${distOff.toFixed(2)})`);
+  assert.ok(distCrossLayer < distOn - 1.5, `Cross-layer fish (${distCrossLayer.toFixed(2)}) should pass without same-layer repulsion (${distOn.toFixed(2)})`);
 });

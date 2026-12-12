@@ -59,25 +59,31 @@ export class WorldEngine {
     this.tank.features = { ...WORLD_DEFAULT_FEATURES };
     this.tank.speed = 1;
 
-    // Lush starter community for the shared World Tank (14 creatures + floor algae garden)
-    this.tank.addCreature('jellyfish', { stage: 1, x: this.tank.cols * 0.42, y: this.tank.rows * 0.38, silent: true });
-    this.tank.addCreature('jellyfish', { stage: 0, x: this.tank.cols * 0.62, y: this.tank.rows * 0.44, silent: true });
-    this.tank.addCreature('guppy', { stage: 1, x: this.tank.cols * 0.22, y: this.tank.rows * 0.30, silent: true });
-    this.tank.addCreature('guppy', { stage: 1, x: this.tank.cols * 0.25, y: this.tank.rows * 0.34, silent: true });
-    this.tank.addCreature('guppy', { stage: 0, x: this.tank.cols * 0.28, y: this.tank.rows * 0.32, silent: true });
-    this.tank.addCreature('guppy', { stage: 0, x: this.tank.cols * 0.30, y: this.tank.rows * 0.37, silent: true });
-    this.tank.addCreature('goldfish', { stage: 1, x: this.tank.cols * 0.74, y: this.tank.rows * 0.42, silent: true });
-    this.tank.addCreature('goldfish', { stage: 0, x: this.tank.cols * 0.78, y: this.tank.rows * 0.48, silent: true });
-    this.tank.addCreature('catfish', { stage: 1, x: this.tank.cols * 0.35, y: this.tank.rows - 3, silent: true });
-    this.tank.addCreature('catfish', { stage: 0, x: this.tank.cols * 0.55, y: this.tank.rows - 3, silent: true });
-    this.tank.addCreature('seahorse', { stage: 1, x: this.tank.cols * 0.16, y: this.tank.rows * 0.66, silent: true });
-    this.tank.addCreature('crab', { stage: 1, x: this.tank.cols * 0.68, y: this.tank.rows - 2.5, silent: true });
-    this.tank.addCreature('manta', { stage: 1, x: this.tank.cols * 0.50, y: this.tank.rows * 0.24, silent: true });
-    this.tank.addCreature('shark', { stage: 0, x: this.tank.cols * 0.84, y: this.tank.rows * 0.36, silent: true });
+    // Lush starter community for the shared World Tank (14 creatures spread across Front/Mid/Back depth planes)
+    this.tank.addCreature('jellyfish', { stage: 1, x: this.tank.cols * 0.42, y: this.tank.rows * 0.38, z: 0, silent: true });
+    this.tank.addCreature('jellyfish', { stage: 0, x: this.tank.cols * 0.62, y: this.tank.rows * 0.44, z: 2, silent: true });
+    this.tank.addCreature('guppy', { stage: 1, x: this.tank.cols * 0.22, y: this.tank.rows * 0.30, z: 0, silent: true });
+    this.tank.addCreature('guppy', { stage: 1, x: this.tank.cols * 0.25, y: this.tank.rows * 0.34, z: 1, silent: true });
+    this.tank.addCreature('guppy', { stage: 0, x: this.tank.cols * 0.28, y: this.tank.rows * 0.32, z: 1, silent: true });
+    this.tank.addCreature('guppy', { stage: 0, x: this.tank.cols * 0.30, y: this.tank.rows * 0.37, z: 2, silent: true });
+    this.tank.addCreature('goldfish', { stage: 1, x: this.tank.cols * 0.74, y: this.tank.rows * 0.42, z: 0, silent: true });
+    this.tank.addCreature('goldfish', { stage: 0, x: this.tank.cols * 0.78, y: this.tank.rows * 0.48, z: 1, silent: true });
+    this.tank.addCreature('catfish', { stage: 1, x: this.tank.cols * 0.35, y: this.tank.rows - 3, z: 1, silent: true });
+    this.tank.addCreature('catfish', { stage: 0, x: this.tank.cols * 0.55, y: this.tank.rows - 3, z: 2, silent: true });
+    this.tank.addCreature('seahorse', { stage: 1, x: this.tank.cols * 0.16, y: this.tank.rows * 0.66, z: 0, silent: true });
+    this.tank.addCreature('crab', { stage: 1, x: this.tank.cols * 0.68, y: this.tank.rows - 2.5, z: 0, silent: true });
+    this.tank.addCreature('manta', { stage: 1, x: this.tank.cols * 0.50, y: this.tank.rows * 0.24, z: 2, silent: true });
+    this.tank.addCreature('shark', { stage: 0, x: this.tank.cols * 0.84, y: this.tank.rows * 0.36, z: 1, silent: true });
 
-    // Seed a few floor algae patches so bottom dwellers start with a living bed
-    for (const frac of [0.22, 0.44, 0.66, 0.82]) {
-      this.tank.dropFood('algae', this.tank.cols * frac, this.tank.rows - 2.1, { settled: true });
+    // Seed a few floor algae patches across depth layers so bottom dwellers start with a living bed
+    const algaeSeeds = [
+      [0.22, 0],
+      [0.44, 1],
+      [0.66, 2],
+      [0.82, 1],
+    ];
+    for (const [frac, z] of algaeSeeds) {
+      this.tank.dropFood('algae', this.tank.cols * frac, this.tank.rows - 2.1, { settled: true, z });
     }
     this.lastActiveMs = Date.now();
   }
@@ -181,6 +187,7 @@ export class WorldEngine {
         stage: c.stage,
         xNorm: +(c.x / cols).toFixed(4),
         yNorm: +(c.y / rows).toFixed(4),
+        z: +(c.z ?? 0).toFixed(2),
         vxNorm: +(c.vx / cols).toFixed(5),
         vyNorm: +(c.vy / rows).toFixed(5),
         dir: c.dir,
@@ -203,6 +210,7 @@ export class WorldEngine {
         type: f.type,
         xNorm: +(f.x / cols).toFixed(4),
         yNorm: +(f.y / rows).toFixed(4),
+        z: +(f.z ?? 0).toFixed(2),
         dir: f.dir,
         symbolIndex: f.symbolIndex,
         settled: f.settled,
@@ -353,6 +361,7 @@ export class WorldEngine {
         name: created.name,
         xNorm: +(created.x / Math.max(1, this.tank.cols)).toFixed(4),
         yNorm: +(created.y / Math.max(1, this.tank.rows)).toFixed(4),
+        z: +(created.z ?? 0).toFixed(2),
       });
       return;
     }

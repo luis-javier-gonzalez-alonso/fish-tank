@@ -1,4 +1,12 @@
-import { CONFIG, DEFAULT_FEATURES, PERSONAL_FEATURE_KEYS, WORLD_DEFAULT_FEATURES } from './config.js';
+import {
+  CONFIG,
+  DEFAULT_FEATURES,
+  PERSONAL_FEATURE_KEYS,
+  WORLD_DEFAULT_FEATURES,
+  getLayerParallax,
+  getVisualLayer,
+  pickRandomDepthLayer,
+} from './config.js';
 import {
   buildScenery,
   getEffectiveHourFromSec,
@@ -294,6 +302,7 @@ export class WorldTankClient {
       const existing = prevCreatures.get(raw.id);
       const tx = raw.xNorm * this.cols;
       const ty = raw.yNorm * this.rows;
+      const tz = Number.isFinite(raw.z) ? Math.max(0, Math.min(2, raw.z)) : 0;
       const vx = (raw.vxNorm || 0) * this.cols;
       const vy = (raw.vyNorm || 0) * this.rows;
 
@@ -307,8 +316,10 @@ export class WorldTankClient {
         yNorm: raw.yNorm,
         x: existing ? existing.x : tx,
         y: existing ? existing.y : ty,
+        z: existing ? existing.z : tz,
         targetX: tx,
         targetY: ty,
+        targetZ: tz,
         vx,
         vy,
         dir: raw.dir,
@@ -338,6 +349,7 @@ export class WorldTankClient {
       const existing = prevFoods.get(raw.id);
       const tx = raw.xNorm * this.cols;
       const ty = raw.yNorm * this.rows;
+      const tz = Number.isFinite(raw.z) ? Math.max(0, Math.min(2, raw.z)) : 0;
       return {
         id: raw.id,
         type: raw.type,
@@ -345,8 +357,10 @@ export class WorldTankClient {
         yNorm: raw.yNorm,
         x: existing ? existing.x : tx,
         y: existing ? existing.y : ty,
+        z: existing ? existing.z : tz,
         targetX: tx,
         targetY: ty,
+        targetZ: tz,
         dir: raw.dir,
         symbolIndex: raw.symbolIndex || 0,
         settled: Boolean(raw.settled),
@@ -364,10 +378,11 @@ export class WorldTankClient {
       } else if (snap.event.kind === 'add' && Number.isFinite(snap.event.xNorm)) {
         const ax = snap.event.xNorm * this.cols;
         const ay = snap.event.yNorm * this.rows;
+        const az = Number.isFinite(snap.event.z) ? snap.event.z : 0;
         for (let i = 0; i < 4; i++) {
-          this.spawnBubble(ax + (Math.random() - 0.5) * 4, ay);
+          this.spawnBubble(ax + (Math.random() - 0.5) * 4, ay, az);
         }
-        this.spawnEffect(ax, Math.max(2, ay - 2), '★', 'g', 20);
+        this.spawnEffect(ax, Math.max(2, ay - 2), '★', 'g', 20, az);
       }
     }
 
@@ -388,9 +403,11 @@ export class WorldTankClient {
       if (Math.hypot(dx, dy) > 25) {
         c.x = c.targetX;
         c.y = c.targetY;
+        c.z = c.targetZ;
       } else {
         c.x += dx * 0.30 + c.vx * 0.12;
         c.y += dy * 0.30 + c.vy * 0.12;
+        c.z += (c.targetZ - c.z) * 0.28;
       }
       if (c.pulseTimer > 0) c.pulseTimer = Math.max(0, c.pulseTimer - 1);
     }
@@ -402,19 +419,26 @@ export class WorldTankClient {
       if (Math.hypot(dx, dy) > 25) {
         f.x = f.targetX;
         f.y = f.targetY;
+        f.z = f.targetZ;
       } else {
         f.x += dx * 0.32;
         f.y += dy * 0.32;
+        f.z += (f.targetZ - f.z) * 0.30;
       }
     }
+
+    const depthEnabled = this.isFeatureEnabled('depthLayers');
 
     // Local ambient bubbles & rock air-stone bubbler
     if (this.isFeatureEnabled('livingAtmosphere') && this.decor.length > 0) {
       this.bubblerAccum += 1;
       if (this.bubblerAccum >= 9) {
         this.bubblerAccum -= 9;
-        const rock = this.decor.find((d) => d.kind === 'rock') || this.decor[0];
-        this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3);
+        const rock =
+          this.decor.find((d) => d.kind === 'rock' && d.z === 0) ||
+          this.decor.find((d) => d.kind === 'rock') ||
+          this.decor[0];
+        this.spawnBubble(rock.x + 3 + (Math.random() - 0.5) * 1.4, this.rows - 3, 0);
         if (this.audio && this.isFeatureEnabled('ambientAudio') && Math.random() < 0.08) {
           this.audio.playBubble(0.85);
         }
@@ -427,8 +451,9 @@ export class WorldTankClient {
 
     const vt = this.visualTick;
     this.bubbles = this.bubbles.filter((b) => {
-      b.y -= 0.22;
-      b.x += Math.sin(vt * 0.18 + b.y) * 0.12;
+      const parallax = getLayerParallax(getVisualLayer(b, depthEnabled));
+      b.y -= 0.22 * parallax;
+      b.x += Math.sin(vt * 0.18 + b.y) * 0.12 * parallax;
       return b.y >= 1.2;
     });
 
@@ -455,14 +480,18 @@ export class WorldTankClient {
     this.cursorY = -100;
   }
 
-  spawnBubble(x, y) {
+  spawnBubble(x, y, z = null) {
     if (this.bubbles.length >= CONFIG.MAX_BUBBLES) return;
-    this.bubbles.push({ x, y });
+    const depthEnabled = this.isFeatureEnabled('depthLayers');
+    const bz = Number.isFinite(z)
+      ? Math.max(0, Math.min(2, z))
+      : (depthEnabled ? pickRandomDepthLayer() : 0);
+    this.bubbles.push({ x, y, z: bz });
   }
 
-  spawnEffect(x, y, ch, cls, life = 14) {
+  spawnEffect(x, y, ch, cls, life = 14, z = 0) {
     if (this.effects.length >= CONFIG.MAX_EFFECTS) this.effects.shift();
-    this.effects.push({ x, y, ch, cls, life });
+    this.effects.push({ x, y, ch, cls, life, z: Number.isFinite(z) ? z : 0 });
   }
 
   getEffectiveHour() {
@@ -478,6 +507,6 @@ export class WorldTankClient {
   }
 
   hitTestCreature(gx, gy) {
-    return hitTestCreatures(this.creatures, gx, gy);
+    return hitTestCreatures(this.creatures, gx, gy, this.isFeatureEnabled('depthLayers'));
   }
 }

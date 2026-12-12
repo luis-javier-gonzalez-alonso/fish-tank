@@ -134,6 +134,11 @@ test('World server serves subpaths, blocks private paths, syncs multi-client act
       assert.equal(snapB.maxCreatures, CONFIG.WORLD_MAX_CREATURES);
       assert.equal(snapB.features.autoFeedSmart, false, 'World autofeed smart is off by default');
       assert.equal(snapB.features.autoFeedFlakes, false, 'World autofeed flakes is off by default');
+      assert.equal(snapB.features.depthLayers, true, 'World depthLayers is enabled by default');
+      assert.equal(snapB.features.avoidOverlap, true, 'World avoidOverlap is enabled by default');
+      assert.ok(snapB.creatures.every((c) => Number.isFinite(c.z) && c.z >= 0 && c.z <= 2), 'World creatures include valid z depth');
+      assert.ok(new Set(snapB.creatures.map((c) => Math.round(c.z))).size === 3, 'World starter creatures span all 3 depth layers');
+      assert.ok(snapB.foods.every((f) => Number.isFinite(f.z) && f.z >= 0 && f.z <= 2), 'World foods include valid z depth');
 
       // Separate rate keys for testing two independent visitors on localhost
       const wsClients = [...srv1.engine.clients];

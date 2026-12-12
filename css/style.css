@@ -1053,6 +1053,10 @@ html, body {
 .flx { color: #fbd38d; font-weight: 700; }                                /* Fleeing cue */
 .sel { color: #ffffff; font-weight: 700; }                                /* Selected reticle */
 
+/* 3D Depth Layer Atmospheric Attenuation */
+.d1 { opacity: 0.70; font-weight: 400; text-shadow: none; filter: saturate(0.82); }
+.d2 { opacity: 0.42; font-weight: 400; text-shadow: none; filter: saturate(0.55); }
+
 /* Mobile & Compact Viewports */
 @media (max-width: 780px) {
   .selector-grid {

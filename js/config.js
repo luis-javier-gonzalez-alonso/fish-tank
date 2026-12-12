@@ -12,6 +12,8 @@ export const DEFAULT_FEATURES = {
   personalities: true,
   naturalBreeding: true,
   extraSpecies: true,
+  depthLayers: true,
+  avoidOverlap: true,
   // Personal / Visual features (always per-browser, editable in both Local & World)
   cursorInteraction: true,
   multiColorSprites: true,
@@ -39,6 +41,8 @@ export const WORLD_DEFAULT_FEATURES = {
   personalities: true,
   naturalBreeding: true,
   extraSpecies: true,
+  depthLayers: true,
+  avoidOverlap: true,
   cursorInteraction: false,
   multiColorSprites: true,
   livingAtmosphere: true,
@@ -115,6 +119,16 @@ export const FEATURE_META = [
         key: 'personalities',
         label: 'Creature Personalities',
         description: 'Each creature has a subtle trait (Playful, Curious, Chill, Shy, Glutton) shaping its habits.',
+      },
+      {
+        key: 'depthLayers',
+        label: '3D Depth Layers (Front / Mid / Back)',
+        description: 'Fish swim across 3 depth planes, scaling down and dimming in deeper water to reduce crowding.',
+      },
+      {
+        key: 'avoidOverlap',
+        label: 'Reduce Same-Layer Overlap',
+        description: 'Soft steering separation keeps creatures on the same depth plane from stacking on top of each other.',
       },
     ],
   },
@@ -216,6 +230,25 @@ export function getVisualPaceScale(speed) {
   if (speed <= 600) return 2.35;
   if (speed <= 3600) return 3.15;
   return 4.1;
+}
+
+export function getVisualLayer(entity, depthEnabled = true) {
+  if (!depthEnabled) return 0;
+  const z = Number.isFinite(entity?.z) ? entity.z : 0;
+  return Math.max(0, Math.min(2, Math.round(z)));
+}
+
+export function getLayerParallax(layer) {
+  if (layer <= 0) return 1.0;
+  if (layer === 1) return 0.85;
+  return 0.68;
+}
+
+export function pickRandomDepthLayer() {
+  const r = Math.random();
+  if (r < 0.38) return 0;
+  if (r < 0.72) return 1;
+  return 2;
 }
 
 // 42+ unique names per species so even a full 40-creature World Tank of one species never needs numbers

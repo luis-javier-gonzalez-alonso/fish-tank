@@ -16,6 +16,22 @@ export const SPECIES = {
     baseSpeed: 0.36,
     burstSpeed: 0.62,
     depthRange: [0.12, 0.78],
+    micro: {
+      halfW: 1,
+      halfH: 1,
+      right: ['·>'],
+      left: ['<·'],
+      deadRight: ['·x'],
+      deadLeft: ['x·'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      right: ['>'],
+      left: ['<'],
+      deadRight: ['x'],
+      deadLeft: ['x'],
+    },
     stages: [
       {
         sizeTier: 1,
@@ -74,6 +90,22 @@ export const SPECIES = {
     baseSpeed: 0.27,
     burstSpeed: 0.48,
     depthRange: [0.15, 0.84],
+    micro: {
+      halfW: 2,
+      halfH: 1,
+      right: ['>°>'],
+      left: ['<°<'],
+      deadRight: ['>x>'],
+      deadLeft: ['<x<'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      right: ['·>'],
+      left: ['<·'],
+      deadRight: ['·x'],
+      deadLeft: ['x·'],
+    },
     stages: [
       {
         sizeTier: 1,
@@ -208,6 +240,22 @@ export const SPECIES = {
     baseSpeed: 0.24,
     burstSpeed: 0.44,
     depthRange: [0.76, 0.96],
+    micro: {
+      halfW: 2,
+      halfH: 1,
+      right: ['~°='],
+      left: ['=°~'],
+      deadRight: ['~x='],
+      deadLeft: ['=x~'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      right: ['~='],
+      left: ['=~'],
+      deadRight: ['~x'],
+      deadLeft: ['x~'],
+    },
     stages: [
       {
         sizeTier: 1,
@@ -291,6 +339,22 @@ export const SPECIES = {
     baseSpeed: 0.38,
     burstSpeed: 0.72,
     depthRange: [0.18, 0.82],
+    micro: {
+      halfW: 2,
+      halfH: 1,
+      right: ['>-°>'],
+      left: ['<°-<'],
+      deadRight: ['>-x>'],
+      deadLeft: ['<x-<'],
+    },
+    distant: {
+      halfW: 2,
+      halfH: 1,
+      right: ['>°>'],
+      left: ['<°<'],
+      deadRight: ['>x>'],
+      deadLeft: ['<x<'],
+    },
     stages: [
       {
         sizeTier: 2,
@@ -397,6 +461,22 @@ export const SPECIES = {
     baseSpeed: 0.16,
     burstSpeed: 0.34,
     depthRange: [0.42, 0.88],
+    micro: {
+      halfW: 1,
+      halfH: 1,
+      right: ['°)'],
+      left: ['(°'],
+      deadRight: ['x)'],
+      deadLeft: ['(x'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      right: [')'],
+      left: ['('],
+      deadRight: ['x'],
+      deadLeft: ['x'],
+    },
     stages: [
       {
         sizeTier: 1,
@@ -503,6 +583,22 @@ export const SPECIES = {
     baseSpeed: 0.17,
     burstSpeed: 0.34,
     depthRange: [0.88, 0.98],
+    micro: {
+      halfW: 2,
+      halfH: 1,
+      right: ['vov'],
+      left: ['vov'],
+      deadRight: ['vxv'],
+      deadLeft: ['vxv'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      right: ['·o·'],
+      left: ['·o·'],
+      deadRight: ['·x·'],
+      deadLeft: ['·x·'],
+    },
     stages: [
       {
         sizeTier: 1,
@@ -587,6 +683,22 @@ export const SPECIES = {
     baseSpeed: 0.22,
     burstSpeed: 0.42,
     depthRange: [0.16, 0.72],
+    micro: {
+      halfW: 2,
+      halfH: 1,
+      framesRight: [['/^\\'], ['\\_/']],
+      framesLeft: [['/^\\'], ['\\_/']],
+      deadRight: ['\\x/'],
+      deadLeft: ['\\x/'],
+    },
+    distant: {
+      halfW: 1,
+      halfH: 1,
+      framesRight: [['^'], ['~']],
+      framesLeft: [['^'], ['~']],
+      deadRight: ['x'],
+      deadLeft: ['x'],
+    },
     stages: [
       {
         sizeTier: 2,

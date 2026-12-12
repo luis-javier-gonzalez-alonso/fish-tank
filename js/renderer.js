@@ -1,6 +1,7 @@
+import { getVisualLayer } from './config.js';
 import { SPECIES } from './species.js';
 import { FOOD_TYPES } from './foods.js';
-import { getSizeTier, getStageDef } from './creature.js';
+import { getSizeTier, getVisualStageDef } from './creature.js';
 
 // Data-driven Jellyfish stage definitions (Stage 1 preserves exact POC silhouette & tentacles)
 const JELLY_STAGES = [
@@ -188,6 +189,59 @@ const JELLY_STAGES = [
   },
 ];
 
+// Compact depth-scaled Jellyfish silhouettes for background planes (visStage -1 and -2)
+const JELLY_MICRO = {
+  tentacleOffsetX: -2,
+  tentacleStartY: 1,
+  dragScale: 0.55,
+  waveFreq: 0.14,
+  waveStep: 0.7,
+  frames: [
+    ['| | |', " ' ' "],
+    ['\\ | /', " ' ' "],
+  ],
+  deadFrames: ['| | |', "' ' '"],
+  contracted: {
+    bell: [
+      [-2, -1, '.-"-.'],
+      [-2, 0, '\\._./'],
+    ],
+    glow: [[0, 0, '~']],
+  },
+  relaxed: {
+    bell: [
+      [-2, -1, '_.-._'],
+      [-2, 0, '\\._./'],
+    ],
+    glowAlive: [[0, 0, '~']],
+    glowDead: [[0, 0, 'x']],
+  },
+  sparkles: [[0, -2, 0.13, 0, 0.2, '.']],
+};
+
+const JELLY_DISTANT = {
+  tentacleOffsetX: -1,
+  tentacleStartY: 1,
+  dragScale: 0.35,
+  waveFreq: 0.15,
+  waveStep: 0.7,
+  frames: [
+    ['| |'],
+    ['\\ /'],
+  ],
+  deadFrames: ['| |'],
+  contracted: {
+    bell: [[-1, 0, '.-.']],
+    glow: [[0, 0, '*']],
+  },
+  relaxed: {
+    bell: [[-1, 0, '.-.']],
+    glowAlive: [[0, 0, '*']],
+    glowDead: [[0, 0, 'x']],
+  },
+  sparkles: [],
+};
+
 const ROCK_ART = ['  _.._  ', ' /    \\ '];
 const CORAL_ART = [' \\|/ ', '  |  '];
 
@@ -230,6 +284,7 @@ export class AsciiRenderer {
     const theme = tank.getResolvedTheme();
     const useMultiColor = tank.isFeatureEnabled('multiColorSprites');
     const useAtmosphere = tank.isFeatureEnabled('livingAtmosphere');
+    const depthEnabled = tank.isFeatureEnabled('depthLayers');
 
     this.ensureBuffers(C, R);
     const G = this.grid;
@@ -257,7 +312,7 @@ export class AsciiRenderer {
       }
     };
 
-    const putWaterAccent = (x, y, str, baseCls, accentMap) => {
+    const putWaterAccent = (x, y, str, baseCls, accentMap, suffix = '') => {
       const ix = Math.trunc(x);
       const iy = Math.trunc(y);
       if (iy < 1 || iy > R - 2) return;
@@ -267,7 +322,8 @@ export class AsciiRenderer {
         const ch = str[i];
         if (ch !== ' ' && ix + i >= 0 && ix + i < C) {
           rowG[ix + i] = ch;
-          rowZ[ix + i] = (accentMap && accentMap[ch]) || baseCls;
+          const cls = (accentMap && accentMap[ch]) || baseCls;
+          rowZ[ix + i] = suffix ? `${cls}${suffix}` : cls;
         }
       }
     };
@@ -324,52 +380,7 @@ export class AsciiRenderer {
       sandZ[i] = 's';
     }
 
-    // 4. Floor rocks & coral
-    for (let i = 0; i < tank.decor.length; i++) {
-      const d = tank.decor[i];
-      const art = d.kind === 'rock' ? ROCK_ART : CORAL_ART;
-      const cls = d.kind === 'rock' ? 'rk' : 'cr';
-      for (let r = 0; r < art.length; r++) {
-        putWater(d.x, R - 1 - art.length + r, art[r], cls);
-      }
-    }
-
-    // 5. Swaying seaweed stalks
-    for (let i = 0; i < tank.seaweeds.length; i++) {
-      const w = tank.seaweeds[i];
-      for (let h = 0; h < w.height; h++) {
-        const sway = Math.round(Math.sin(tickCount * 0.065 + w.seed + h * 0.55));
-        const ch = (h + Math.floor(tickCount / 10)) % 2 ? ')' : '(';
-        putWater(w.x + sway, R - 2 - h, ch, 'p');
-      }
-    }
-
-    // 6. Rising bubbles
-    for (let i = 0; i < tank.bubbles.length; i++) {
-      const b = tank.bubbles[i];
-      putWater(b.x, b.y, b.y < R * 0.4 ? 'o' : '.', 'bb');
-    }
-
-    // 7. Ephemeral micro-effects (ripples, bubble pop sparkles, hearts, stars)
-    for (let i = 0; i < tank.effects.length; i++) {
-      const ef = tank.effects[i];
-      putWater(Math.round(ef.x), Math.round(ef.y), ef.ch, ef.cls);
-    }
-
-    // 8. Foods
-    for (let i = 0; i < tank.foods.length; i++) {
-      const f = tank.foods[i];
-      const def = FOOD_TYPES[f.type];
-      if (!def) continue;
-      if (f.type === 'minnows') {
-        putWater(Math.round(f.x) - 1, Math.round(f.y), f.dir > 0 ? '><>' : '<><', def.colorClass);
-      } else {
-        const sym = def.symbols ? def.symbols[f.symbolIndex % def.symbols.length] : '*';
-        putWater(Math.round(f.x), Math.round(f.y), sym, def.colorClass);
-      }
-    }
-
-    // 9. Creatures (reuse scratch buffer; dead first, then larger -> smaller)
+    // Prepare creature render order once (dead first, then larger -> smaller)
     const ordered = this.orderBuf;
     ordered.length = tank.creatures.length;
     for (let i = 0; i < tank.creatures.length; i++) {
@@ -380,38 +391,124 @@ export class AsciiRenderer {
       return getSizeTier(b) - getSizeTier(a);
     });
 
-    for (let i = 0; i < ordered.length; i++) {
-      const c = ordered[i];
-      if (c.speciesId === 'jellyfish') {
-        this.drawJellyfish(c, tickCount, putWater);
-      } else {
-        this.drawFish(c, tickCount, useMultiColor, putWater, putWaterAccent);
+    // 4. Painter's algorithm passes: Back (2) -> Mid (1) -> Front (0), or flat (0) when disabled
+    const layers = depthEnabled ? [2, 1, 0] : [0];
+    let selectedCreature = null;
+
+    for (let li = 0; li < layers.length; li++) {
+      const layer = layers[li];
+      const suffix = layer === 0 ? '' : layer === 1 ? ' d1' : ' d2';
+      const dPut = suffix
+        ? (x, y, str, cls) => putWater(x, y, str, `${cls}${suffix}`)
+        : putWater;
+      const dPutAccent = (x, y, str, baseCls, accentMap) =>
+        putWaterAccent(x, y, str, baseCls, layer === 2 ? null : accentMap, suffix);
+
+      // 4a. Floor rocks & coral
+      for (let i = 0; i < tank.decor.length; i++) {
+        const d = tank.decor[i];
+        if (getVisualLayer(d, depthEnabled) !== layer) continue;
+        const art = d.kind === 'rock' ? ROCK_ART : CORAL_ART;
+        const cls = d.kind === 'rock' ? 'rk' : 'cr';
+        for (let r = 0; r < art.length; r++) {
+          dPut(d.x, R - 1 - art.length + r, art[r], cls);
+        }
       }
 
-      const st = getStageDef(c);
+      // 4b. Swaying seaweed stalks
+      for (let i = 0; i < tank.seaweeds.length; i++) {
+        const w = tank.seaweeds[i];
+        if (getVisualLayer(w, depthEnabled) !== layer) continue;
+        for (let h = 0; h < w.height; h++) {
+          const sway = Math.round(Math.sin(tickCount * 0.065 + w.seed + h * 0.55));
+          const ch = (h + Math.floor(tickCount / 10)) % 2 ? ')' : '(';
+          dPut(w.x + sway, R - 2 - h, ch, 'p');
+        }
+      }
+
+      // 4c. Rising bubbles
+      for (let i = 0; i < tank.bubbles.length; i++) {
+        const b = tank.bubbles[i];
+        if (getVisualLayer(b, depthEnabled) !== layer) continue;
+        const ch = layer === 2 ? '·' : layer === 1 ? (b.y < R * 0.3 ? 'o' : '.') : (b.y < R * 0.4 ? 'o' : '.');
+        dPut(b.x, b.y, ch, 'bb');
+      }
+
+      // 4d. Foods
+      for (let i = 0; i < tank.foods.length; i++) {
+        const f = tank.foods[i];
+        if (getVisualLayer(f, depthEnabled) !== layer) continue;
+        const def = FOOD_TYPES[f.type];
+        if (!def) continue;
+        if (f.type === 'minnows') {
+          const sprite = layer === 0
+            ? (f.dir > 0 ? '><>' : '<><')
+            : layer === 1
+              ? (f.dir > 0 ? '·>' : '<·')
+              : (f.dir > 0 ? '>' : '<');
+          const offset = Math.floor(sprite.length / 2);
+          dPut(Math.round(f.x) - offset, Math.round(f.y), sprite, def.colorClass);
+        } else {
+          const sym = def.symbols ? def.symbols[f.symbolIndex % def.symbols.length] : '*';
+          dPut(Math.round(f.x), Math.round(f.y), sym, def.colorClass);
+        }
+      }
+
+      // 4e. Creatures on this depth plane
+      for (let i = 0; i < ordered.length; i++) {
+        const c = ordered[i];
+        if (getVisualLayer(c, depthEnabled) !== layer) continue;
+        if (tank.selectedCreatureId === c.id) selectedCreature = c;
+
+        if (c.speciesId === 'jellyfish') {
+          this.drawJellyfish(c, tickCount, layer, dPut);
+        } else {
+          this.drawFish(c, tickCount, layer, useMultiColor, dPut, dPutAccent);
+        }
+
+        const visDef = getVisualStageDef(c, layer);
+        const visStage = c.stage - layer;
+        const ox = Math.round(c.x);
+        const oy = Math.round(c.y);
+        const topCueY = c.speciesId === 'jellyfish'
+          ? oy - (visStage >= 0 ? 4 : visStage === -1 ? 2 : 1)
+          : oy - visDef.halfH - 1;
+
+        if (c.alive && c.state === 'hunting' && Math.floor(tickCount / 6) % 2 === 0) {
+          dPut(ox, topCueY, '!', 'ht');
+        } else if (c.alive && c.state === 'fleeing' && Math.floor(tickCount / 4) % 2 === 0) {
+          dPut(ox, topCueY, '?', 'flx');
+        } else if (c.alive && c.state === 'resting' && Math.floor(tickCount / 14) % 2 === 0) {
+          dPut(ox + 1, topCueY, 'z', 't');
+        } else if (c.alive && c.emote) {
+          dPut(ox, topCueY, c.emote, c.emote === '♥' ? 'cr' : 'g');
+        }
+      }
+
+      // 4f. Ephemeral micro-effects on this depth plane
+      for (let i = 0; i < tank.effects.length; i++) {
+        const ef = tank.effects[i];
+        if (getVisualLayer(ef, depthEnabled) !== layer) continue;
+        dPut(Math.round(ef.x), Math.round(ef.y), ef.ch, ef.cls);
+      }
+    }
+
+    // 5. Selected creature corner brackets (always crisp foreground reticle sized to current visual sprite)
+    if (selectedCreature) {
+      const c = selectedCreature;
+      const layer = getVisualLayer(c, depthEnabled);
+      const visDef = getVisualStageDef(c, layer);
+      const visStage = c.stage - layer;
       const ox = Math.round(c.x);
       const oy = Math.round(c.y);
-      const topCueY = c.speciesId === 'jellyfish' ? oy - 4 : oy - st.halfH - 1;
-
-      if (c.alive && c.state === 'hunting' && Math.floor(tickCount / 6) % 2 === 0) {
-        putWater(ox, topCueY, '!', 'ht');
-      } else if (c.alive && c.state === 'fleeing' && Math.floor(tickCount / 4) % 2 === 0) {
-        putWater(ox, topCueY, '?', 'flx');
-      } else if (c.alive && c.state === 'resting' && Math.floor(tickCount / 14) % 2 === 0) {
-        putWater(ox + 1, topCueY, 'z', 't');
-      } else if (c.alive && c.emote) {
-        putWater(ox, topCueY, c.emote, c.emote === '♥' ? 'cr' : 'g');
-      }
-
-      // Selected creature corner brackets
-      if (tank.selectedCreatureId === c.id) {
-        const bx = st.halfW + 1;
-        const by = c.speciesId === 'jellyfish' ? (c.stage === 0 ? 3 : 4) : Math.max(1, st.halfH);
-        putWater(ox - bx, oy - by, '┌', 'sel');
-        putWater(ox + bx, oy - by, '┐', 'sel');
-        putWater(ox - bx, oy + by, '└', 'sel');
-        putWater(ox + bx, oy + by, '┘', 'sel');
-      }
+      const bx = visDef.halfW + 1;
+      const by = c.speciesId === 'jellyfish'
+        ? (visStage >= 1 ? 4 : visStage === 0 ? 3 : visStage === -1 ? 2 : 1)
+        : Math.max(1, visDef.halfH);
+      putWater(ox - bx, oy - by, '┌', 'sel');
+      putWater(ox + bx, oy - by, '┐', 'sel');
+      putWater(ox - bx, oy + by, '└', 'sel');
+      putWater(ox + bx, oy + by, '┘', 'sel');
     }
 
     // 10. Convert grid to run-length batched HTML spans
@@ -445,9 +542,9 @@ export class AsciiRenderer {
     this.el.innerHTML = lines.join('\n');
   }
 
-  drawFish(c, tickCount, useMultiColor, putW, putWAccent) {
+  drawFish(c, tickCount, layer, useMultiColor, putW, putWAccent) {
     const sp = SPECIES[c.speciesId];
-    const st = getStageDef(c);
+    const st = getVisualStageDef(c, layer);
     const ox = Math.round(c.x);
     const oy = Math.round(c.y);
 
@@ -463,7 +560,7 @@ export class AsciiRenderer {
     }
 
     const baseCls = !c.alive ? 's' : sp.colorClass;
-    const accentMap = c.alive && useMultiColor ? sp.accentMap : null;
+    const accentMap = c.alive && useMultiColor && layer < 2 ? sp.accentMap : null;
 
     const height = sprite.length;
     const width = sprite[0].length;
@@ -479,8 +576,13 @@ export class AsciiRenderer {
     }
   }
 
-  drawJellyfish(c, k, putW) {
-    const def = JELLY_STAGES[Math.min(c.stage, JELLY_STAGES.length - 1)];
+  drawJellyfish(c, k, layer, putW) {
+    const visStage = c.stage - layer;
+    const def = visStage >= 0
+      ? JELLY_STAGES[Math.min(visStage, JELLY_STAGES.length - 1)]
+      : visStage === -1
+        ? JELLY_MICRO
+        : JELLY_DISTANT;
     const ox = Math.round(c.x);
     const oy = Math.round(c.y);
     const alive = c.alive;
